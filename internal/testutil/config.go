@@ -3,7 +3,7 @@ package testutil
 import (
 	"testing"
 
-	"github.com/team6083/part-numbers/server/internal/config"
+	"github.com/team6083/part-numbers/internal/config"
 )
 
 // Audience is the audience used by test tokens and the test configuration.

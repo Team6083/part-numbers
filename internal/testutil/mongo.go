@@ -28,7 +28,7 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 	tcmongo "github.com/testcontainers/testcontainers-go/modules/mongodb"
 
-	"github.com/team6083/part-numbers/server/internal/store"
+	"github.com/team6083/part-numbers/internal/store"
 )
 
 // MongoImage is the MongoDB version used by tests.

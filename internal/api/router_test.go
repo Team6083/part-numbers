@@ -7,8 +7,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/team6083/part-numbers/server/internal/api"
-	"github.com/team6083/part-numbers/server/internal/metrics"
+	"github.com/team6083/part-numbers/internal/api"
+	"github.com/team6083/part-numbers/internal/metrics"
 )
 
 func TestEmptyRouterAnswersJSON404(t *testing.T) {

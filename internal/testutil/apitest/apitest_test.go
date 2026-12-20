@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/team6083/part-numbers/server/internal/testutil"
-	"github.com/team6083/part-numbers/server/internal/testutil/apitest"
+	"github.com/team6083/part-numbers/internal/testutil"
+	"github.com/team6083/part-numbers/internal/testutil/apitest"
 )
 
 func TestMain(m *testing.M) { testutil.TestMain(m) }

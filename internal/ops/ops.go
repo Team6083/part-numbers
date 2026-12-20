@@ -14,7 +14,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
-	"github.com/team6083/part-numbers/server/internal/httpx"
+	"github.com/team6083/part-numbers/internal/httpx"
 )
 
 // Pinger checks a required dependency (MongoDB).

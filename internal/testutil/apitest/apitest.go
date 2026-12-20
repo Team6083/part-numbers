@@ -10,12 +10,12 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/team6083/part-numbers/server/internal/api"
-	"github.com/team6083/part-numbers/server/internal/audit"
-	"github.com/team6083/part-numbers/server/internal/config"
-	"github.com/team6083/part-numbers/server/internal/metrics"
-	"github.com/team6083/part-numbers/server/internal/store"
-	"github.com/team6083/part-numbers/server/internal/testutil"
+	"github.com/team6083/part-numbers/internal/api"
+	"github.com/team6083/part-numbers/internal/audit"
+	"github.com/team6083/part-numbers/internal/config"
+	"github.com/team6083/part-numbers/internal/metrics"
+	"github.com/team6083/part-numbers/internal/store"
+	"github.com/team6083/part-numbers/internal/testutil"
 )
 
 // Env is a running test service.

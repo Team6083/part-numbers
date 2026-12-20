@@ -1,4 +1,4 @@
-module github.com/team6083/part-numbers/server
+module github.com/team6083/part-numbers
 
 go 1.26.0
 

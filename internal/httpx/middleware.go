@@ -14,7 +14,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/team6083/part-numbers/server/internal/metrics"
+	"github.com/team6083/part-numbers/internal/metrics"
 )
 
 // Options configures the standard middleware chain.

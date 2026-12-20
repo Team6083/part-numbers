@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/prometheus/client_golang/prometheus/testutil"
-	"github.com/team6083/part-numbers/server/internal/metrics"
+	"github.com/team6083/part-numbers/internal/metrics"
 )
 
 type errBody struct {

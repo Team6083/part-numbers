@@ -10,8 +10,8 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 
-	"github.com/team6083/part-numbers/server/internal/store"
-	"github.com/team6083/part-numbers/server/internal/testutil"
+	"github.com/team6083/part-numbers/internal/store"
+	"github.com/team6083/part-numbers/internal/testutil"
 )
 
 func TestMain(m *testing.M) { testutil.TestMain(m) }

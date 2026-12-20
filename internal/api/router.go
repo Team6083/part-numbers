@@ -11,11 +11,11 @@ import (
 	"log/slog"
 	"net/http"
 
-	"github.com/team6083/part-numbers/server/internal/audit"
-	"github.com/team6083/part-numbers/server/internal/config"
-	"github.com/team6083/part-numbers/server/internal/httpx"
-	"github.com/team6083/part-numbers/server/internal/metrics"
-	"github.com/team6083/part-numbers/server/internal/store"
+	"github.com/team6083/part-numbers/internal/audit"
+	"github.com/team6083/part-numbers/internal/config"
+	"github.com/team6083/part-numbers/internal/httpx"
+	"github.com/team6083/part-numbers/internal/metrics"
+	"github.com/team6083/part-numbers/internal/store"
 )
 
 // Authenticator turns a request's credentials into a caller identity.
