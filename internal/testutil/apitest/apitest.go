@@ -16,6 +16,8 @@ import (
 	"github.com/team6083/part-numbers/internal/authz"
 	"github.com/team6083/part-numbers/internal/config"
 	"github.com/team6083/part-numbers/internal/metrics"
+	"github.com/team6083/part-numbers/internal/scheme"
+	"github.com/team6083/part-numbers/internal/scheme/schemetest"
 	"github.com/team6083/part-numbers/internal/store"
 	"github.com/team6083/part-numbers/internal/testutil"
 )
@@ -45,7 +47,39 @@ func WithEnv(kv map[string]string) Option { return func(o *options) { o.env = kv
 
 // WithDeps lets a test (or a later phase) fill in or replace dependencies,
 // for example the Authenticator and Authorizer.
-func WithDeps(f func(*api.Deps)) Option { return func(o *options) { o.mutate = f } }
+func WithDeps(f func(*api.Deps)) Option {
+	return func(o *options) {
+		prev := o.mutate
+		o.mutate = func(d *api.Deps) {
+			if prev != nil {
+				prev(d)
+			}
+			f(d)
+		}
+	}
+}
+
+// WithSchemes registers extra numbering schemes: f receives a registry that
+// already holds the default schemes (xxyy) and adds its own, for example
+// schemetest.Register.
+func WithSchemes(f func(*scheme.Registry) error) Option {
+	return func(o *options) {
+		prev := o.mutate
+		o.mutate = func(d *api.Deps) {
+			if prev != nil {
+				prev(d)
+			}
+			reg := scheme.Default()
+			if err := f(reg); err != nil {
+				panic("apitest.WithSchemes: " + err.Error())
+			}
+			d.Schemes = reg
+		}
+	}
+}
+
+// WithSerialScheme registers the test-only serial scheme (schemetest.Serial).
+func WithSerialScheme() Option { return WithSchemes(schemetest.Register) }
 
 // New starts MongoDB (shared per package), an OIDC issuer and the API handler
 // with a test configuration. Close is registered with t.Cleanup.

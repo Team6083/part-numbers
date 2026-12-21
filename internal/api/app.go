@@ -23,6 +23,9 @@ import (
 type App struct {
 	Deps
 	users *auth.Users
+	// treeLocks serializes tree changes per project inside this process,
+	// see treeTx.
+	treeLocks keyedLock
 }
 
 func newApp(d Deps) *App {
