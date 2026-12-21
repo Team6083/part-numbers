@@ -12,6 +12,8 @@ import (
 
 	"github.com/team6083/part-numbers/internal/api"
 	"github.com/team6083/part-numbers/internal/audit"
+	"github.com/team6083/part-numbers/internal/auth"
+	"github.com/team6083/part-numbers/internal/authz"
 	"github.com/team6083/part-numbers/internal/config"
 	"github.com/team6083/part-numbers/internal/metrics"
 	"github.com/team6083/part-numbers/internal/ops"
@@ -63,7 +65,13 @@ func run() error {
 	m := metrics.New()
 	handler := api.NewRouter(api.Deps{
 		Store: st, Logger: logger, Audit: audit.New(logger), Config: cfg, Metrics: m,
-		Version: version, Commit: commit,
+		Authenticator: &auth.Authenticator{
+			Verifier: auth.NewVerifier(cfg, auth.VerifierOptions{Logger: logger}),
+			Users:    auth.NewUsers(st),
+			Logger:   logger,
+		},
+		Authorizer: authz.NewLocal(st, cfg.PublicProjectsEnabled),
+		Version:    version, Commit: commit,
 	})
 
 	rc := ops.RunConfig{

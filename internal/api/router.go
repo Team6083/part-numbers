@@ -7,31 +7,31 @@
 package api
 
 import (
-	"context"
 	"log/slog"
 	"net/http"
 
 	"github.com/team6083/part-numbers/internal/audit"
+	"github.com/team6083/part-numbers/internal/auth"
+	"github.com/team6083/part-numbers/internal/authz"
 	"github.com/team6083/part-numbers/internal/config"
 	"github.com/team6083/part-numbers/internal/httpx"
 	"github.com/team6083/part-numbers/internal/metrics"
 	"github.com/team6083/part-numbers/internal/store"
 )
 
-// Authenticator turns a request's credentials into a caller identity.
-// Phase 2 (internal/auth) provides the implementation and refines the types.
+// Authenticator turns a request's credentials into a caller identity
+// (implemented by auth.Authenticator).
 type Authenticator interface {
 	// Authenticate verifies the bearer token of r. A request without a token
-	// is not an error: it returns (nil, nil) so handlers can decide whether
-	// anonymous access is allowed.
-	Authenticate(r *http.Request) (principal any, err error)
+	// is not an error: it returns (nil, nil), the anonymous principal, so
+	// handlers can decide whether anonymous access is allowed. Failures are
+	// *auth.Error values; map them with auth.AsAPIError.
+	Authenticate(r *http.Request) (*auth.Principal, error)
 }
 
-// Authorizer decides what a caller may do. Phase 2 (internal/authz) provides
-// the implementation and refines the types; handlers only ever go through it.
-type Authorizer interface {
-	Permitted(ctx context.Context, principal any, project *store.Project, scope string) (bool, error)
-}
+// Authorizer decides what a caller may do (implemented by authz.Local);
+// handlers only ever go through it.
+type Authorizer = authz.Authorizer
 
 // Deps is everything handlers need.
 type Deps struct {

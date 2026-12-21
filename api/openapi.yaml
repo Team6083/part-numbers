@@ -1,0 +1,1300 @@
+openapi: 3.1.0
+info:
+  title: part-numbers API
+  version: 1.0.0
+  summary: Part number allocation service.
+  description: |
+    Allocates part numbers of the form `<prefix>-<code>`, records each number's
+    name, type and parent assembly, and computes the SVN folder path it belongs in.
+
+    Conventions:
+
+    * Every endpoint lives under `/api/v1`. JSON fields and query parameters are
+      camelCase; enum values are lower snake_case; times are RFC 3339 UTC.
+    * Errors use the envelope `{"error": {"code", "message", "details"}}`.
+    * Organizations, projects, items and bindings are versioned resources. Single
+      reads, creates and updates return a strong `ETag` (for example `"3"`); every
+      `PATCH`, `DELETE` and state-changing `POST` (`/obsolete`, `/restore`,
+      `/prefix`) must send `If-Match`. A missing header or `*` returns 428
+      `if_match_required`; a stale or weak tag returns 412 `version_conflict`; a
+      malformed header returns 400 `invalid_request` with `details.fields[].field`
+      set to `If-Match`. Lists carry a read-only `version` on every entry.
+    * A modification that changes nothing is not written, does not bump the version
+      and returns 200 with the unchanged `ETag` (the `If-Match` check still applies).
+    * Request bodies are limited to 1 MiB (413 `payload_too_large`). Unknown body
+      fields and names with leading or trailing whitespace return 400.
+    * Endpoints marked "anonymous read" also accept requests without a token when
+      the project is `public` and the server enables public projects.
+  license:
+    name: Apache-2.0
+    identifier: Apache-2.0
+servers:
+  - url: /api/v1
+    description: Relative to the service origin.
+tags:
+  - name: Identity
+    description: The calling user.
+  - name: Organizations
+    description: Teams that own projects.
+  - name: Projects
+    description: Numbering projects and their prefixes.
+  - name: Items
+    description: Allocated part numbers and the assembly tree.
+  - name: Part numbers
+    description: Lookup by full part number.
+  - name: Bindings
+    description: Role bindings on organizations and projects.
+  - name: Users
+    description: Users who have signed in, for personal bindings.
+security:
+  - bearerAuth: []
+paths:
+  /me:
+    get:
+      tags: [Identity]
+      operationId: getMe
+      summary: Current user
+      responses:
+        "200":
+          description: The caller.
+          headers: &commonHeaders
+            X-Request-ID: {$ref: "#/components/headers/XRequestID"}
+            X-App-Version: {$ref: "#/components/headers/XAppVersion"}
+            X-App-Commit: {$ref: "#/components/headers/XAppCommit"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Me"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/MissingRole"}
+        "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "500": {$ref: "#/components/responses/InternalError"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
+  /orgs:
+    get:
+      tags: [Organizations]
+      operationId: listOrgs
+      summary: List organizations visible to the caller
+      parameters:
+        - {$ref: "#/components/parameters/Cursor"}
+        - {$ref: "#/components/parameters/Limit"}
+      responses:
+        "200":
+          description: A page of organizations. `limit` is capped at 100.
+          headers: *commonHeaders
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/OrgPage"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/MissingRole"}
+        "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "500": {$ref: "#/components/responses/InternalError"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
+    post:
+      tags: [Organizations]
+      operationId: createOrg
+      summary: Create an organization (server admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/OrgCreate"}
+      responses:
+        "201":
+          description: Created.
+          headers:
+            ETag: {$ref: "#/components/headers/ETag"}
+            Location: {$ref: "#/components/headers/Location"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Org"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "409":
+          description: Business conflict, `key_taken`.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ErrorResponse"}
+              examples:
+                key_taken: {$ref: "#/components/examples/KeyTaken"}
+        "413": {$ref: "#/components/responses/PayloadTooLarge"}
+        "500": {$ref: "#/components/responses/InternalError"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
+  /orgs/{org}:
+    parameters:
+      - {$ref: "#/components/parameters/OrgKey"}
+    get:
+      tags: [Organizations]
+      operationId: getOrg
+      summary: Get an organization
+      description: Visible to org viewers and to anyone who can see at least one project in the org.
+      responses:
+        "200":
+          description: The organization.
+          headers:
+            ETag: {$ref: "#/components/headers/ETag"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Org"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/MissingRole"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "500": {$ref: "#/components/responses/InternalError"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
+    patch:
+      tags: [Organizations]
+      operationId: updateOrg
+      summary: Rename an organization (server admin)
+      parameters:
+        - {$ref: "#/components/parameters/IfMatch"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/OrgUpdate"}
+      responses:
+        "200":
+          description: Updated (or unchanged).
+          headers:
+            ETag: {$ref: "#/components/headers/ETag"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Org"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "412": {$ref: "#/components/responses/PreconditionFailed"}
+        "413": {$ref: "#/components/responses/PayloadTooLarge"}
+        "428": {$ref: "#/components/responses/PreconditionRequired"}
+        "500": {$ref: "#/components/responses/InternalError"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
+  /orgs/{org}/projects:
+    parameters:
+      - {$ref: "#/components/parameters/OrgKey"}
+    post:
+      tags: [Projects]
+      operationId: createProject
+      summary: Create a project (org admin)
+      description: |
+        Also creates the top-level assembly, named after the project at creation
+        time. The prefix is always `<orgKey>-<projectKey>`; sending `prefix` returns
+        400. `scheme` defaults to `xxyy`, the only supported scheme.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ProjectCreate"}
+      responses:
+        "201":
+          description: Created.
+          headers:
+            ETag: {$ref: "#/components/headers/ETag"}
+            Location: {$ref: "#/components/headers/Location"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Project"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "409":
+          description: Business conflict, `key_taken` or `prefix_taken`.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ErrorResponse"}
+              examples:
+                key_taken: {$ref: "#/components/examples/KeyTaken"}
+                prefix_taken: {$ref: "#/components/examples/PrefixTaken"}
+        "413": {$ref: "#/components/responses/PayloadTooLarge"}
+        "500": {$ref: "#/components/responses/InternalError"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
+  /projects:
+    get:
+      tags: [Projects]
+      operationId: listProjects
+      summary: List projects the caller can view
+      description: Includes projects visible only through their `visibility`.
+      parameters:
+        - {$ref: "#/components/parameters/Cursor"}
+        - {$ref: "#/components/parameters/Limit"}
+      responses:
+        "200":
+          description: A page of projects. `limit` is capped at 100.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ProjectPage"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/MissingRole"}
+        "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "500": {$ref: "#/components/responses/InternalError"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
+  /projects/{org}/{proj}:
+    parameters:
+      - {$ref: "#/components/parameters/OrgKey"}
+      - {$ref: "#/components/parameters/ProjKey"}
+    get:
+      tags: [Projects]
+      operationId: getProject
+      summary: Get a project (anonymous read)
+      description: Requires `numbering:view`. Anonymous callers get `myScopes` of `["numbering:view"]`.
+      security:
+        - bearerAuth: []
+        - {}
+      responses:
+        "200":
+          description: The project.
+          headers:
+            ETag: {$ref: "#/components/headers/ETag"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Project"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/MissingRole"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "500": {$ref: "#/components/responses/InternalError"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
+    patch:
+      tags: [Projects]
+      operationId: updateProject
+      summary: Update name or visibility (project admin)
+      description: Sending `scheme` returns 400. Setting `visibility` to `public` while public projects are disabled returns 400.
+      parameters:
+        - {$ref: "#/components/parameters/IfMatch"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ProjectUpdate"}
+      responses:
+        "200":
+          description: Updated (or unchanged).
+          headers:
+            ETag: {$ref: "#/components/headers/ETag"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Project"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "412": {$ref: "#/components/responses/PreconditionFailed"}
+        "413": {$ref: "#/components/responses/PayloadTooLarge"}
+        "428": {$ref: "#/components/responses/PreconditionRequired"}
+        "500": {$ref: "#/components/responses/InternalError"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
+  /projects/{org}/{proj}/prefix:
+    parameters:
+      - {$ref: "#/components/parameters/OrgKey"}
+      - {$ref: "#/components/parameters/ProjKey"}
+    post:
+      tags: [Projects]
+      operationId: changeProjectPrefix
+      summary: Change the project prefix (server admin)
+      description: |
+        Every part number in the project changes. `confirmPrefix` must equal the
+        current prefix. The old prefix is kept forever as an alias of this project
+        and old part numbers keep resolving. Changing back to one of the project's
+        own aliases is allowed. No item document is rewritten.
+      parameters:
+        - {$ref: "#/components/parameters/IfMatch"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/PrefixChange"}
+      responses:
+        "200":
+          description: The prefix was changed (or was already the requested value).
+          headers:
+            ETag: {$ref: "#/components/headers/ETag"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/PrefixChangeResult"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "409":
+          description: Business conflict, `prefix_taken`.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ErrorResponse"}
+              examples:
+                prefix_taken: {$ref: "#/components/examples/PrefixTaken"}
+        "412": {$ref: "#/components/responses/PreconditionFailed"}
+        "413": {$ref: "#/components/responses/PayloadTooLarge"}
+        "428": {$ref: "#/components/responses/PreconditionRequired"}
+        "500": {$ref: "#/components/responses/InternalError"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
+  /projects/{org}/{proj}/items:
+    parameters:
+      - {$ref: "#/components/parameters/OrgKey"}
+      - {$ref: "#/components/parameters/ProjKey"}
+    get:
+      tags: [Items]
+      operationId: listItems
+      summary: List every item of a project (anonymous read)
+      description: Flat list, including obsolete items; not paginated.
+      security:
+        - bearerAuth: []
+        - {}
+      responses:
+        "200":
+          description: All items.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ItemList"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/MissingRole"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "500": {$ref: "#/components/responses/InternalError"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
+    post:
+      tags: [Items]
+      operationId: createItem
+      summary: Allocate a part number (numbering:edit)
+      description: The server picks the next number. `parentId` must be an active assembly of the same project.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ItemCreate"}
+      responses:
+        "201":
+          description: Created.
+          headers:
+            ETag: {$ref: "#/components/headers/ETag"}
+            Location: {$ref: "#/components/headers/Location"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Item"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "409":
+          description: Business conflict, `numbers_exhausted` or `invalid_parent`.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ErrorResponse"}
+              examples:
+                numbers_exhausted: {$ref: "#/components/examples/NumbersExhausted"}
+                invalid_parent: {$ref: "#/components/examples/InvalidParent"}
+        "412": {$ref: "#/components/responses/TreeConflict"}
+        "413": {$ref: "#/components/responses/PayloadTooLarge"}
+        "500": {$ref: "#/components/responses/InternalError"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
+  /part-numbers/{partNumber}:
+    get:
+      tags: [Part numbers]
+      operationId: getItemByPartNumber
+      summary: Look up an item by full part number (anonymous read)
+      description: |
+        Resolves `<prefix>-<code>` by trying every `-` as the split point, longest
+        prefix first, against current prefixes and aliases (case-insensitive). Old
+        prefixes keep working and set `matchedAlias`. Obsolete items are found too.
+        A string with characters a prefix cannot contain returns 400; an unresolvable
+        prefix, a missing item, or a code whose type does not match returns 404.
+      security:
+        - bearerAuth: []
+        - {}
+      parameters:
+        - name: partNumber
+          in: path
+          required: true
+          schema: {type: string, examples: ["6083-23-P-0401"]}
+      responses:
+        "200":
+          description: The item.
+          headers:
+            ETag: {$ref: "#/components/headers/ETag"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ItemLookup"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/MissingRole"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "500": {$ref: "#/components/responses/InternalError"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
+  /items/{itemId}:
+    parameters:
+      - {$ref: "#/components/parameters/ItemId"}
+    get:
+      tags: [Items]
+      operationId: getItem
+      summary: Get an item (anonymous read)
+      security:
+        - bearerAuth: []
+        - {}
+      responses:
+        "200":
+          description: The item.
+          headers:
+            ETag: {$ref: "#/components/headers/ETag"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Item"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/MissingRole"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "500": {$ref: "#/components/responses/InternalError"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
+    patch:
+      tags: [Items]
+      operationId: updateItem
+      summary: Rename, edit the description, or move an assembly (numbering:edit)
+      description: |
+        `parentId` moves an active assembly under a new active parent (not itself or
+        a descendant). Whether an item may change parent is decided by the numbering
+        scheme; the `xxyy` scheme does not allow parts to move (400). The top-level
+        assembly cannot be moved (409 `top_assembly_immutable`). Name and description
+        changes are not tree changes.
+      parameters:
+        - {$ref: "#/components/parameters/IfMatch"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ItemUpdate"}
+      responses:
+        "200":
+          description: Updated (or unchanged).
+          headers:
+            ETag: {$ref: "#/components/headers/ETag"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Item"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "409":
+          description: Business conflict, `invalid_parent` or `top_assembly_immutable`.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ErrorResponse"}
+              examples:
+                invalid_parent: {$ref: "#/components/examples/InvalidParent"}
+                top_assembly_immutable: {$ref: "#/components/examples/TopAssemblyImmutable"}
+        "412": {$ref: "#/components/responses/TreeConflict"}
+        "413": {$ref: "#/components/responses/PayloadTooLarge"}
+        "428": {$ref: "#/components/responses/PreconditionRequired"}
+        "500": {$ref: "#/components/responses/InternalError"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
+  /items/{itemId}/obsolete:
+    parameters:
+      - {$ref: "#/components/parameters/ItemId"}
+    post:
+      tags: [Items]
+      operationId: obsoleteItem
+      summary: Mark an item obsolete (numbering:admin)
+      description: The number is kept and never reissued. An already obsolete item returns 200 unchanged. An assembly with active children returns 409.
+      parameters:
+        - {$ref: "#/components/parameters/IfMatch"}
+      responses:
+        "200":
+          description: The item, now obsolete (or unchanged).
+          headers:
+            ETag: {$ref: "#/components/headers/ETag"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Item"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "409":
+          description: Business conflict, `has_active_children` or `top_assembly_immutable`.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ErrorResponse"}
+              examples:
+                has_active_children: {$ref: "#/components/examples/HasActiveChildren"}
+                top_assembly_immutable: {$ref: "#/components/examples/TopAssemblyImmutable"}
+        "412": {$ref: "#/components/responses/TreeConflict"}
+        "428": {$ref: "#/components/responses/PreconditionRequired"}
+        "500": {$ref: "#/components/responses/InternalError"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
+  /items/{itemId}/restore:
+    parameters:
+      - {$ref: "#/components/parameters/ItemId"}
+    post:
+      tags: [Items]
+      operationId: restoreItem
+      summary: Restore an obsolete item (numbering:admin)
+      description: The parent assembly must be active. An already active item returns 200 unchanged.
+      parameters:
+        - {$ref: "#/components/parameters/IfMatch"}
+      responses:
+        "200":
+          description: The item, now active (or unchanged).
+          headers:
+            ETag: {$ref: "#/components/headers/ETag"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Item"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "409":
+          description: Business conflict, `parent_obsolete`.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ErrorResponse"}
+              examples:
+                parent_obsolete: {$ref: "#/components/examples/ParentObsolete"}
+        "412": {$ref: "#/components/responses/TreeConflict"}
+        "428": {$ref: "#/components/responses/PreconditionRequired"}
+        "500": {$ref: "#/components/responses/InternalError"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
+  /orgs/{org}/bindings:
+    parameters:
+      - {$ref: "#/components/parameters/OrgKey"}
+    get:
+      tags: [Bindings]
+      operationId: listOrgBindings
+      summary: List org bindings (org admin)
+      parameters:
+        - {$ref: "#/components/parameters/Cursor"}
+        - {$ref: "#/components/parameters/Limit"}
+      responses:
+        "200":
+          description: A page of bindings. `limit` is capped at 100.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/BindingPage"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "500": {$ref: "#/components/responses/InternalError"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
+    post:
+      tags: [Bindings]
+      operationId: createOrgBinding
+      summary: Create an org binding (org admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/BindingCreate"}
+      responses:
+        "201":
+          description: Created.
+          headers:
+            ETag: {$ref: "#/components/headers/ETag"}
+            Location: {$ref: "#/components/headers/Location"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Binding"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "409": {$ref: "#/components/responses/BindingExists"}
+        "413": {$ref: "#/components/responses/PayloadTooLarge"}
+        "500": {$ref: "#/components/responses/InternalError"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
+  /orgs/{org}/bindings/{bindingId}:
+    parameters:
+      - {$ref: "#/components/parameters/OrgKey"}
+      - {$ref: "#/components/parameters/BindingId"}
+    patch:
+      tags: [Bindings]
+      operationId: updateOrgBinding
+      summary: Change the role of an org binding (org admin)
+      parameters:
+        - {$ref: "#/components/parameters/IfMatch"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/BindingUpdate"}
+      responses:
+        "200":
+          description: Updated (or unchanged).
+          headers:
+            ETag: {$ref: "#/components/headers/ETag"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Binding"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "412": {$ref: "#/components/responses/PreconditionFailed"}
+        "413": {$ref: "#/components/responses/PayloadTooLarge"}
+        "428": {$ref: "#/components/responses/PreconditionRequired"}
+        "500": {$ref: "#/components/responses/InternalError"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
+    delete:
+      tags: [Bindings]
+      operationId: deleteOrgBinding
+      summary: Delete an org binding (org admin)
+      parameters:
+        - {$ref: "#/components/parameters/IfMatch"}
+      responses:
+        "204":
+          description: Deleted.
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "412": {$ref: "#/components/responses/PreconditionFailed"}
+        "428": {$ref: "#/components/responses/PreconditionRequired"}
+        "500": {$ref: "#/components/responses/InternalError"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
+  /projects/{org}/{proj}/bindings:
+    parameters:
+      - {$ref: "#/components/parameters/OrgKey"}
+      - {$ref: "#/components/parameters/ProjKey"}
+    get:
+      tags: [Bindings]
+      operationId: listProjectBindings
+      summary: List project bindings (project admin)
+      parameters:
+        - {$ref: "#/components/parameters/Cursor"}
+        - {$ref: "#/components/parameters/Limit"}
+      responses:
+        "200":
+          description: A page of bindings. `limit` is capped at 100.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/BindingPage"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "500": {$ref: "#/components/responses/InternalError"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
+    post:
+      tags: [Bindings]
+      operationId: createProjectBinding
+      summary: Create a project binding (project admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/BindingCreate"}
+      responses:
+        "201":
+          description: Created.
+          headers:
+            ETag: {$ref: "#/components/headers/ETag"}
+            Location: {$ref: "#/components/headers/Location"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Binding"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "409": {$ref: "#/components/responses/BindingExists"}
+        "413": {$ref: "#/components/responses/PayloadTooLarge"}
+        "500": {$ref: "#/components/responses/InternalError"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
+  /projects/{org}/{proj}/bindings/{bindingId}:
+    parameters:
+      - {$ref: "#/components/parameters/OrgKey"}
+      - {$ref: "#/components/parameters/ProjKey"}
+      - {$ref: "#/components/parameters/BindingId"}
+    patch:
+      tags: [Bindings]
+      operationId: updateProjectBinding
+      summary: Change the role of a project binding (project admin)
+      parameters:
+        - {$ref: "#/components/parameters/IfMatch"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/BindingUpdate"}
+      responses:
+        "200":
+          description: Updated (or unchanged).
+          headers:
+            ETag: {$ref: "#/components/headers/ETag"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Binding"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "412": {$ref: "#/components/responses/PreconditionFailed"}
+        "413": {$ref: "#/components/responses/PayloadTooLarge"}
+        "428": {$ref: "#/components/responses/PreconditionRequired"}
+        "500": {$ref: "#/components/responses/InternalError"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
+    delete:
+      tags: [Bindings]
+      operationId: deleteProjectBinding
+      summary: Delete a project binding (project admin)
+      parameters:
+        - {$ref: "#/components/parameters/IfMatch"}
+      responses:
+        "204":
+          description: Deleted.
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "412": {$ref: "#/components/responses/PreconditionFailed"}
+        "428": {$ref: "#/components/responses/PreconditionRequired"}
+        "500": {$ref: "#/components/responses/InternalError"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
+  /users:
+    get:
+      tags: [Users]
+      operationId: searchUsers
+      summary: Search users to bind (admin of any org or project)
+      description: Prefix search on email or name. Not paginated; at most 20 results.
+      parameters:
+        - name: query
+          in: query
+          required: false
+          description: Prefix of the user's email or name.
+          schema: {type: string}
+        - name: limit
+          in: query
+          required: false
+          description: Maximum number of results.
+          schema: {type: integer, minimum: 1, maximum: 20, default: 20}
+      responses:
+        "200":
+          description: Matching users.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/UserList"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "500": {$ref: "#/components/responses/InternalError"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Keycloak access token whose `aud` contains the service audience.
+  headers:
+    ETag:
+      description: Strong entity tag of the resource, its `version` in quotes, for example `"3"`.
+      schema: {type: string, examples: ['"3"']}
+    Location:
+      description: URL of the created resource.
+      schema: {type: string}
+    XRequestID:
+      description: Request identifier, echoed from the request or generated.
+      schema: {type: string}
+    XAppVersion:
+      description: Service version, without a leading `v`.
+      schema: {type: string}
+    XAppCommit:
+      description: Commit the service was built from.
+      schema: {type: string}
+  parameters:
+    OrgKey:
+      name: org
+      in: path
+      required: true
+      description: Organization key. A value that is not a valid key returns 404.
+      schema: {$ref: "#/components/schemas/Key"}
+    ProjKey:
+      name: proj
+      in: path
+      required: true
+      description: Project key within the organization. A value that is not a valid key returns 404.
+      schema: {$ref: "#/components/schemas/Key"}
+    ItemId:
+      name: itemId
+      in: path
+      required: true
+      schema: {type: string}
+    BindingId:
+      name: bindingId
+      in: path
+      required: true
+      schema: {type: string}
+    IfMatch:
+      name: If-Match
+      in: header
+      required: true
+      description: |
+        The `ETag` of the resource as last read. Missing or `*` returns 428; a stale
+        or weak tag returns 412; a malformed value or more than one tag returns 400.
+      schema: {type: string, examples: ['"3"']}
+    Cursor:
+      name: cursor
+      in: query
+      required: false
+      description: Opaque cursor from `nextCursor` of the previous page.
+      schema: {type: string}
+    Limit:
+      name: limit
+      in: query
+      required: false
+      description: Page size. Values above the maximum are clamped; values below 1 or not numeric return 400.
+      schema: {type: integer, minimum: 1, maximum: 100, default: 50}
+  schemas:
+    Key:
+      type: string
+      pattern: "^[a-z0-9]{1,16}$"
+      description: Lowercase letters and digits, 1 to 16 characters.
+    Name:
+      type: string
+      minLength: 1
+      maxLength: 100
+      description: Display name. Leading or trailing whitespace is rejected.
+    Role:
+      type: string
+      enum: [viewer, editor, admin]
+    Visibility:
+      type: string
+      enum: [private, internal, public]
+    Scope:
+      type: string
+      enum: ["numbering:view", "numbering:edit", "numbering:admin"]
+    ItemType:
+      type: string
+      enum: [assembly, part]
+    ItemStatus:
+      type: string
+      enum: [active, obsolete]
+    Actor:
+      type: object
+      required: [id, name]
+      properties:
+        id: {type: string, description: Token `sub`.}
+        name: {type: string}
+    Me:
+      type: object
+      required: [sub, name, email, roles, isAdmin, allowed]
+      properties:
+        sub: {type: string}
+        name: {type: string}
+        email: {type: string, description: May be empty.}
+        roles:
+          type: array
+          description: Token roles that match `ADMIN_ROLES` or `ALLOWED_ROLES` (`client:role` for client roles).
+          items: {type: string}
+        isAdmin: {type: boolean, description: True when the token matches `ADMIN_ROLES`.}
+        allowed: {type: boolean, description: True when the token passes `ALLOWED_ROLES`.}
+    Org:
+      type: object
+      required: [id, key, name, version, createdAt, updatedAt]
+      properties:
+        id: {type: string}
+        key: {$ref: "#/components/schemas/Key"}
+        name: {$ref: "#/components/schemas/Name"}
+        myRole:
+          oneOf:
+            - $ref: "#/components/schemas/Role"
+            - type: "null"
+          description: The caller's role on the org through org bindings and server admin; null when the org is visible only through a project.
+        version: {type: integer, readOnly: true, description: Resource version; the `ETag` is this number in quotes.}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
+    OrgCreate:
+      type: object
+      additionalProperties: false
+      required: [key, name]
+      properties:
+        key: {$ref: "#/components/schemas/Key"}
+        name: {$ref: "#/components/schemas/Name"}
+    OrgUpdate:
+      type: object
+      additionalProperties: false
+      properties:
+        name: {$ref: "#/components/schemas/Name"}
+    OrgPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/Org"}
+        nextCursor: {type: string, description: Absent on the last page.}
+    Project:
+      type: object
+      required: [id, orgKey, orgName, key, name, visibility, prefix, previousPrefixes, scheme, myScopes, version, createdAt, updatedAt]
+      properties:
+        id: {type: string}
+        orgKey: {$ref: "#/components/schemas/Key"}
+        orgName: {type: string}
+        key: {$ref: "#/components/schemas/Key"}
+        name: {$ref: "#/components/schemas/Name"}
+        visibility: {$ref: "#/components/schemas/Visibility"}
+        prefix:
+          type: string
+          description: Current prefix; `<orgKey>-<projectKey>` until a server admin changes it.
+        previousPrefixes:
+          type: array
+          description: Retired prefixes, kept forever for this project.
+          items: {type: string}
+        scheme: {type: string, description: "Numbering scheme chosen at creation, for example `xxyy`."}
+        myScopes:
+          type: array
+          description: Scopes the caller holds; `["numbering:view"]` for anonymous callers.
+          items: {$ref: "#/components/schemas/Scope"}
+        version: {type: integer, readOnly: true}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
+    ProjectCreate:
+      type: object
+      additionalProperties: false
+      required: [key, name]
+      properties:
+        key: {$ref: "#/components/schemas/Key"}
+        name: {$ref: "#/components/schemas/Name"}
+        visibility:
+          allOf:
+            - $ref: "#/components/schemas/Visibility"
+          default: private
+        scheme:
+          type: string
+          default: xxyy
+          description: Numbering scheme; only `xxyy` is accepted. Cannot be changed later.
+    ProjectUpdate:
+      type: object
+      additionalProperties: false
+      properties:
+        name: {$ref: "#/components/schemas/Name"}
+        visibility: {$ref: "#/components/schemas/Visibility"}
+    ProjectPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/Project"}
+        nextCursor: {type: string, description: Absent on the last page.}
+    PrefixChange:
+      type: object
+      additionalProperties: false
+      required: [prefix, confirmPrefix]
+      properties:
+        prefix:
+          type: string
+          minLength: 2
+          maxLength: 40
+          pattern: "^[A-Za-z0-9]+(-[A-Za-z0-9]+)*$"
+          description: New prefix. Case is preserved; uniqueness is case-insensitive.
+        confirmPrefix:
+          type: string
+          description: Must equal the project's current prefix.
+    PrefixChangeResult:
+      type: object
+      required: [prefix, affectedItems, version]
+      properties:
+        prefix: {type: string, description: The new prefix.}
+        previousPrefix: {type: string, description: The prefix that was retired; absent when nothing changed.}
+        affectedItems: {type: integer, minimum: 0, description: Number of items whose part number changed.}
+        version: {type: integer, description: New project version; also returned as `ETag`.}
+    SchemeData:
+      type: object
+      description: Scheme-specific data. For `xxyy`, `{assemblyNo, partNo}`; counters are never returned.
+      additionalProperties: true
+      properties:
+        assemblyNo: {type: integer, minimum: 0, maximum: 99}
+        partNo: {type: integer, minimum: 0, maximum: 99}
+    Item:
+      type: object
+      required: [id, projectKey, scheme, type, code, partNumber, schemeData, parentId, name, description, status, folderPath, createdAt, updatedAt, version]
+      properties:
+        id: {type: string}
+        projectKey: {type: string, description: "`<org>/<proj>`.", examples: ["6083/23"]}
+        scheme: {type: string}
+        type: {$ref: "#/components/schemas/ItemType"}
+        code: {type: string, description: "Part number without the prefix, for example `P-0401`."}
+        partNumber: {type: string, description: "Full part number: prefix, `-`, code.", examples: ["6083-23-P-0401"]}
+        schemeData: {$ref: "#/components/schemas/SchemeData"}
+        parentId:
+          type: [string, "null"]
+          description: Parent assembly; null only for the top-level assembly.
+        name: {type: string, minLength: 1, maxLength: 100}
+        description: {type: string, maxLength: 2000}
+        status: {$ref: "#/components/schemas/ItemStatus"}
+        folderPath:
+          type: string
+          description: SVN folder relative to the repository root, `/`-separated, no leading or trailing slash; empty for the top-level assembly and its direct parts.
+        createdBy:
+          allOf:
+            - $ref: "#/components/schemas/Actor"
+          description: Omitted for anonymous requests.
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
+        version: {type: integer, readOnly: true}
+    ItemLookup:
+      allOf:
+        - $ref: "#/components/schemas/Item"
+        - type: object
+          required: [matchedAlias]
+          properties:
+            matchedAlias:
+              type: boolean
+              description: True when the request used a retired prefix of the project.
+    ItemList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/Item"}
+    ItemCreate:
+      type: object
+      additionalProperties: false
+      required: [type, parentId, name]
+      properties:
+        type: {$ref: "#/components/schemas/ItemType"}
+        parentId: {type: string, description: An active assembly of the same project.}
+        name: {type: string, minLength: 1, maxLength: 100}
+        description: {type: string, maxLength: 2000}
+    ItemUpdate:
+      type: object
+      additionalProperties: false
+      properties:
+        name: {type: string, minLength: 1, maxLength: 100}
+        description: {type: string, maxLength: 2000}
+        parentId: {type: string, description: "New parent assembly (assemblies only, scheme permitting)."}
+    BindingSubjectType:
+      type: string
+      enum: [group, realm_role, client_role, user]
+    Binding:
+      type: object
+      required: [id, scopeType, scopeKey, subjectType, subject, subjectDisplay, role, createdBy, createdAt, version]
+      properties:
+        id: {type: string}
+        scopeType: {type: string, enum: [org, project]}
+        scopeKey: {type: string, description: "`<org>` or `<org>/<proj>`."}
+        subjectType: {$ref: "#/components/schemas/BindingSubjectType"}
+        subject:
+          type: string
+          description: Full group path (`/6083/mech`), realm role name, `<client-id>:<role>`, or user `sub`.
+        subjectDisplay: {type: string, description: User name for `user` bindings; otherwise equal to `subject`.}
+        role: {$ref: "#/components/schemas/Role"}
+        createdBy: {$ref: "#/components/schemas/Actor"}
+        createdAt: {type: string, format: date-time}
+        version: {type: integer, readOnly: true}
+    BindingCreate:
+      type: object
+      additionalProperties: false
+      required: [subjectType, subject, role]
+      properties:
+        subjectType: {$ref: "#/components/schemas/BindingSubjectType"}
+        subject:
+          type: string
+          minLength: 1
+          description: A `group` subject must start with `/`; a `user` subject must be the `sub` of a user who has signed in before.
+        role: {$ref: "#/components/schemas/Role"}
+    BindingUpdate:
+      type: object
+      additionalProperties: false
+      properties:
+        role: {$ref: "#/components/schemas/Role"}
+    BindingPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/Binding"}
+        nextCursor: {type: string, description: Absent on the last page.}
+    User:
+      type: object
+      required: [id, email, name]
+      properties:
+        id: {type: string, description: Token `sub`.}
+        email: {type: string}
+        name: {type: string}
+    UserList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 20
+          items: {$ref: "#/components/schemas/User"}
+    FieldError:
+      type: object
+      required: [field, code, message]
+      properties:
+        field: {type: string, description: "JSON path of the field, or a header name such as `If-Match`."}
+        code:
+          type: string
+          description: "`required`, `invalid`, `too_long`, `too_short`, `out_of_range`, `surrounding_whitespace`, `not_found`, `duplicate` or `unknown_field`."
+        message: {type: string}
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          description: |
+            Machine-readable code in lower snake_case. Generic: `invalid_request`,
+            `unauthenticated`, `forbidden`, `missing_role`, `not_found`,
+            `method_not_allowed`, `version_conflict`, `payload_too_large`,
+            `if_match_required`, `internal_error`, `upstream_unavailable`.
+            Business: `numbers_exhausted`, `invalid_parent`, `has_active_children`,
+            `parent_obsolete`, `top_assembly_immutable`, `prefix_taken`, `key_taken`,
+            `binding_exists`.
+        message: {type: string, description: English fallback text; never contains internal details.}
+        details:
+          type: object
+          additionalProperties: true
+          properties:
+            fields:
+              type: array
+              items: {$ref: "#/components/schemas/FieldError"}
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error: {$ref: "#/components/schemas/Error"}
+  examples:
+    NumbersExhausted:
+      summary: The scheme has no number left.
+      value: {error: {code: numbers_exhausted, message: No more numbers can be allocated under this parent.}}
+    InvalidParent:
+      summary: The new parent is obsolete, or the move would create a cycle.
+      value: {error: {code: invalid_parent, message: The parent must be an active assembly and not a descendant of the item.}}
+    HasActiveChildren:
+      summary: The assembly still has active children.
+      value: {error: {code: has_active_children, message: The assembly still has active children.}}
+    ParentObsolete:
+      summary: The parent assembly is obsolete.
+      value: {error: {code: parent_obsolete, message: The parent assembly is obsolete.}}
+    TopAssemblyImmutable:
+      summary: The top-level assembly cannot be obsoleted or moved.
+      value: {error: {code: top_assembly_immutable, message: The top-level assembly cannot be obsoleted or moved.}}
+    PrefixTaken:
+      summary: The prefix belongs to another project.
+      value: {error: {code: prefix_taken, message: The prefix is already used by another project.}}
+    KeyTaken:
+      summary: The key already exists.
+      value: {error: {code: key_taken, message: The key is already in use.}}
+    BindingExistsExample:
+      summary: A binding for this subject already exists in the scope.
+      value: {error: {code: binding_exists, message: A binding for this subject already exists; use PATCH to change the role.}}
+  responses:
+    BadRequest:
+      description: |
+        `invalid_request`: validation failed. Field errors are in `details.fields`;
+        a malformed `If-Match` is reported with `field` set to `If-Match`.
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ErrorResponse"}
+          example:
+            error:
+              code: invalid_request
+              message: Invalid request.
+              details:
+                fields:
+                  - {field: key, code: invalid, message: Key must be 1 to 16 lowercase letters or digits.}
+    Unauthenticated:
+      description: "`unauthenticated`: no token, invalid or expired token, or wrong audience; or anonymous access to something that is not a public project."
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ErrorResponse"}
+          example: {error: {code: unauthenticated, message: Authentication is required.}}
+    Forbidden:
+      description: "`forbidden` (the caller can view the resource but lacks the needed scope) or `missing_role` (the caller has no role that allows using the service)."
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ErrorResponse"}
+          example: {error: {code: forbidden, message: You do not have permission to do this.}}
+    MissingRole:
+      description: "`missing_role`: the token does not match `ALLOWED_ROLES`."
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ErrorResponse"}
+          example: {error: {code: missing_role, message: The caller does not have a role that allows using this service.}}
+    NotFound:
+      description: "`not_found`: the resource does not exist or the caller may not see it."
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ErrorResponse"}
+          example: {error: {code: not_found, message: Not found.}}
+    MethodNotAllowed:
+      description: "`method_not_allowed`; the `Allow` header lists the permitted methods."
+      headers:
+        Allow:
+          schema: {type: string}
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ErrorResponse"}
+          example: {error: {code: method_not_allowed, message: Method not allowed.}}
+    BindingExists:
+      description: "Business conflict, `binding_exists`: use PATCH to change the role."
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ErrorResponse"}
+          examples:
+            binding_exists: {$ref: "#/components/examples/BindingExistsExample"}
+    PreconditionFailed:
+      description: "`version_conflict`: `If-Match` does not match the current `ETag`, or it is a weak tag."
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ErrorResponse"}
+          example: {error: {code: version_conflict, message: The resource was modified; reload and retry.}}
+    TreeConflict:
+      description: |
+        `version_conflict`: `If-Match` is stale, or concurrent tree changes in the
+        project kept conflicting after the server retried three times.
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ErrorResponse"}
+          example: {error: {code: version_conflict, message: The resource was modified; reload and retry.}}
+    PayloadTooLarge:
+      description: "`payload_too_large`: the body exceeds 1 MiB."
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ErrorResponse"}
+          example: {error: {code: payload_too_large, message: Request body is too large.}}
+    PreconditionRequired:
+      description: "`if_match_required`: `If-Match` is missing or is `*`."
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ErrorResponse"}
+          example: {error: {code: if_match_required, message: The If-Match header is required.}}
+    InternalError:
+      description: "`internal_error`: no internal details are returned."
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ErrorResponse"}
+          example: {error: {code: internal_error, message: Internal server error.}}
+    ServiceUnavailable:
+      description: "`upstream_unavailable`: the identity provider keys are not available."
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ErrorResponse"}
+          example: {error: {code: upstream_unavailable, message: The identity provider is unavailable.}}
