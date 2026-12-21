@@ -1,0 +1,230 @@
+package api
+
+import (
+	"context"
+	"net/http"
+
+	"github.com/team6083/part-numbers/internal/auth"
+	"github.com/team6083/part-numbers/internal/authz"
+	"github.com/team6083/part-numbers/internal/httpx"
+	"github.com/team6083/part-numbers/internal/numbering"
+	"github.com/team6083/part-numbers/internal/store"
+)
+
+// This file implements the access decision order of spec section 5. Every
+// handler that touches an org or project goes through it; nothing else may
+// load an org/project for a request, so the order cannot drift.
+//
+//  1. Authenticate. A bad token is 401, a token without ALLOWED_ROLES is 403
+//     missing_role, an unreachable IdP is 503.
+//  2. No token: allowed only on anonymous-read endpoints (marked with a star
+//     in the spec) and only while PUBLIC_PROJECTS_ENABLED; otherwise 401.
+//  3. A key in the path that is not 1-16 lowercase letters or digits is 404.
+//  4. Load the org and project by key. Without numbering:view the answer is
+//     404 not_found (an anonymous caller gets 401 instead, so a missing and a
+//     private project look the same). With view but without the needed scope
+//     it is 403 forbidden.
+//
+// Typical use in a handler (Phase 4 item endpoints):
+//
+//	acc, err := a.ProjectAccess(r, authz.NumberingEdit, false)
+//	if err != nil { return err }
+//	// acc.Principal, acc.Org and acc.Project are now authorized for edit.
+//
+// For endpoints addressed by item id, load the item first and call
+// ProjectAccessByID with item.ProjectID; a missing item must produce the same
+// 404 as a project the caller cannot see (use NotFoundFor).
+
+// Principal authenticates r (step 1 and 2). It returns a nil principal only
+// for an anonymous caller on an anonymous-read endpoint
+// (allowAnonymous=true) while public projects are enabled.
+func (a *App) Principal(r *http.Request, allowAnonymous bool) (*auth.Principal, error) {
+	p, err := a.Authenticator.Authenticate(r)
+	if err != nil {
+		return nil, err
+	}
+	if p == nil {
+		if !allowAnonymous || a.Config == nil || !a.Config.PublicProjectsEnabled {
+			return nil, httpx.Unauthenticated("Authentication is required.")
+		}
+		return nil, nil
+	}
+	if !p.Allowed {
+		return nil, httpx.MissingRole()
+	}
+	return p, nil
+}
+
+// NotFoundFor is the answer for a resource the caller cannot see: 401 for an
+// anonymous caller, 404 not_found otherwise. Use it for "does not exist" too,
+// so existence is not revealed.
+func NotFoundFor(p *auth.Principal) error {
+	if p.IsAnonymous() {
+		return httpx.Unauthenticated("Authentication is required.")
+	}
+	return httpx.NotFound("Not found.")
+}
+
+// ProjectAccess is an authorized view of one project.
+type ProjectAccess struct {
+	Principal *auth.Principal // nil for an anonymous caller
+	Org       *store.Org
+	Project   *store.Project
+}
+
+// ProjectAccess runs the full decision order for the project addressed by the
+// {org} and {proj} path values and requires scope (use authz.NumberingView
+// for read endpoints). allowAnonymous marks anonymous-read endpoints.
+func (a *App) ProjectAccess(r *http.Request, scope authz.Scope, allowAnonymous bool) (*ProjectAccess, error) {
+	p, err := a.Principal(r, allowAnonymous)
+	if err != nil {
+		return nil, err
+	}
+	orgKey, projKey := r.PathValue("org"), r.PathValue("proj")
+	if numbering.ValidateKey(orgKey) != nil || numbering.ValidateKey(projKey) != nil {
+		return nil, httpx.NotFound("Not found.")
+	}
+	ctx := r.Context()
+	var org store.Org
+	if err := a.Store.Orgs().FindOne(ctx, map[string]any{"key": orgKey}).Decode(&org); err != nil {
+		if isNoDocs(err) {
+			return nil, NotFoundFor(p)
+		}
+		return nil, err
+	}
+	var proj store.Project
+	if err := a.Store.Projects().FindOne(ctx, map[string]any{"orgId": org.ID, "key": projKey}).Decode(&proj); err != nil {
+		if isNoDocs(err) {
+			return nil, NotFoundFor(p)
+		}
+		return nil, err
+	}
+	return a.authorizeProject(ctx, p, &org, &proj, scope)
+}
+
+// ProjectAccessByID is ProjectAccess for a project addressed by id (item
+// endpoints). The principal must come from Principal.
+func (a *App) ProjectAccessByID(ctx context.Context, p *auth.Principal, projectID string, scope authz.Scope) (*ProjectAccess, error) {
+	var proj store.Project
+	if err := a.Store.Projects().FindOne(ctx, map[string]any{"_id": projectID}).Decode(&proj); err != nil {
+		if isNoDocs(err) {
+			return nil, NotFoundFor(p)
+		}
+		return nil, err
+	}
+	var org store.Org
+	if err := a.Store.Orgs().FindOne(ctx, map[string]any{"_id": proj.OrgID}).Decode(&org); err != nil {
+		if isNoDocs(err) {
+			return nil, NotFoundFor(p)
+		}
+		return nil, err
+	}
+	return a.authorizeProject(ctx, p, &org, &proj, scope)
+}
+
+// authorizeProject applies step 4: view first (404/401), then the scope (403).
+func (a *App) authorizeProject(ctx context.Context, p *auth.Principal, org *store.Org, proj *store.Project, scope authz.Scope) (*ProjectAccess, error) {
+	view, err := a.Authorizer.Permitted(ctx, p, proj, authz.NumberingView)
+	if err != nil {
+		return nil, err
+	}
+	if !view {
+		return nil, NotFoundFor(p)
+	}
+	if scope != authz.NumberingView {
+		ok, err := a.Authorizer.Permitted(ctx, p, proj, scope)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return nil, httpx.Forbidden("You do not have permission to do this.")
+		}
+	}
+	return &ProjectAccess{Principal: p, Org: org, Project: proj}, nil
+}
+
+// RequireServerAdmin answers 403 forbidden unless p is a server admin.
+// Call it after the caller is known to be able to see the resource.
+func RequireServerAdmin(p *auth.Principal) error {
+	if p == nil || !p.IsAdmin {
+		return httpx.Forbidden("Server admin is required.")
+	}
+	return nil
+}
+
+// RequireAdminAnywhere answers 403 forbidden unless p is server admin or has
+// the admin role on any org or project.
+func (a *App) RequireAdminAnywhere(ctx context.Context, p *auth.Principal) error {
+	ok, err := a.Authorizer.IsAdminAnywhere(ctx, p)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return httpx.Forbidden("Admin permission is required.")
+	}
+	return nil
+}
+
+// OrgNeed is what an org endpoint requires of the caller.
+type OrgNeed int
+
+const (
+	// OrgView: org viewer, or able to see at least one project of the org.
+	OrgView OrgNeed = iota
+	// OrgAdmin: admin role on the org (server admin included).
+	OrgAdmin
+	// OrgServerAdmin: server admin only (the org must still be visible).
+	OrgServerAdmin
+)
+
+// OrgAccess is an authorized view of one org.
+type OrgAccess struct {
+	Principal *auth.Principal // never nil: org endpoints are not anonymous-readable
+	Org       *store.Org
+	Role      string // role through org bindings or server admin; "" if only visible via a project
+}
+
+// OrgAccess authorizes the org addressed by the {org} path value. A caller who
+// cannot see the org gets 404; one who can see it but lacks need gets 403.
+func (a *App) OrgAccess(r *http.Request, need OrgNeed) (*OrgAccess, error) {
+	p, err := a.Principal(r, false)
+	if err != nil {
+		return nil, err
+	}
+	key := r.PathValue("org")
+	if numbering.ValidateKey(key) != nil {
+		return nil, httpx.NotFound("Not found.")
+	}
+	ctx := r.Context()
+	var org store.Org
+	if err := a.Store.Orgs().FindOne(ctx, map[string]any{"key": key}).Decode(&org); err != nil {
+		if isNoDocs(err) {
+			return nil, NotFoundFor(p)
+		}
+		return nil, err
+	}
+	role, err := a.Authorizer.OrgRole(ctx, p, org.ID)
+	if err != nil {
+		return nil, err
+	}
+	if role == "" {
+		ok, err := a.Authorizer.CanViewOrg(ctx, p, org.ID)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return nil, NotFoundFor(p)
+		}
+	}
+	switch need {
+	case OrgAdmin:
+		if role != store.RoleAdmin {
+			return nil, httpx.Forbidden("Org admin is required.")
+		}
+	case OrgServerAdmin:
+		if err := RequireServerAdmin(p); err != nil {
+			return nil, err
+		}
+	}
+	return &OrgAccess{Principal: p, Org: &org, Role: role}, nil
+}

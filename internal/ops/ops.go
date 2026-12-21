@@ -54,6 +54,11 @@ func (o *Ops) Handler() http.Handler {
 		SkipAccessLog: func(r *http.Request, status int) bool {
 			return status < 400 && (r.URL.Path == "/healthz" || r.URL.Path == "/readyz")
 		},
+		// Not ready (shutting down, or MongoDB unreachable) is an expected
+		// state, not a server error.
+		ExpectedFailure: func(r *http.Request, status int) bool {
+			return status == http.StatusServiceUnavailable && r.URL.Path == "/readyz"
+		},
 	})
 }
 

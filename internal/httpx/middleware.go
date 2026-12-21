@@ -28,6 +28,10 @@ type Options struct {
 	// SkipAccessLog, if set, suppresses the access log for a request (used by
 	// the ops server for successful health checks).
 	SkipAccessLog func(r *http.Request, status int) bool
+	// ExpectedFailure, if set, marks a 5xx response as expected (for example
+	// the readiness probe answering 503 while shutting down); it is then
+	// logged at warn instead of error.
+	ExpectedFailure func(r *http.Request, status int) bool
 }
 
 // Wrap applies the standard chain around h:
@@ -148,6 +152,9 @@ func accessLog(o Options) func(http.Handler) http.Handler {
 			level := slog.LevelInfo
 			if sw.status >= 500 {
 				level = slog.LevelError
+				if o.ExpectedFailure != nil && o.ExpectedFailure(r, sw.status) {
+					level = slog.LevelWarn
+				}
 			}
 			// Never log the query string, Authorization or other headers.
 			o.Logger.LogAttrs(r.Context(), level, "http_request",

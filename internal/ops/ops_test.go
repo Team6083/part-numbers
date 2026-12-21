@@ -66,6 +66,15 @@ func TestHealthzReadyzMetrics(t *testing.T) {
 	if rr := get(h, "/healthz"); rr.Code != 200 {
 		t.Fatal("healthz after SIGTERM")
 	}
+	// Not-ready answers are expected: never logged at error level.
+	for _, line := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+		if strings.Contains(line, `"msg":"http_request"`) && strings.Contains(line, `"level":"ERROR"`) {
+			t.Fatalf("readyz 503 logged at ERROR: %s", line)
+		}
+	}
+	if !strings.Contains(buf.String(), `"status":503`) {
+		t.Fatalf("readyz 503 not logged at all: %s", buf.String())
+	}
 }
 
 func TestRunGracefulShutdown(t *testing.T) {

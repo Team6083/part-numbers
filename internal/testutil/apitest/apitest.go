@@ -12,6 +12,8 @@ import (
 
 	"github.com/team6083/part-numbers/internal/api"
 	"github.com/team6083/part-numbers/internal/audit"
+	"github.com/team6083/part-numbers/internal/auth"
+	"github.com/team6083/part-numbers/internal/authz"
 	"github.com/team6083/part-numbers/internal/config"
 	"github.com/team6083/part-numbers/internal/metrics"
 	"github.com/team6083/part-numbers/internal/store"
@@ -62,6 +64,16 @@ func New(t *testing.T, opts ...Option) *Env {
 	deps := api.Deps{
 		Store: st, Logger: logger, Audit: audit.New(logger), Config: cfg, Metrics: m,
 		Version: "test", Commit: "test",
+	}
+	if deps.Authenticator == nil {
+		deps.Authenticator = &auth.Authenticator{
+			Verifier: auth.NewVerifier(cfg, auth.VerifierOptions{Logger: logger}),
+			Users:    auth.NewUsers(st),
+			Logger:   logger,
+		}
+	}
+	if deps.Authorizer == nil {
+		deps.Authorizer = authz.NewLocal(st, cfg.PublicProjectsEnabled)
 	}
 	if o.mutate != nil {
 		o.mutate(&deps)

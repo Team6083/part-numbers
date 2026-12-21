@@ -16,6 +16,7 @@ import (
 	"github.com/team6083/part-numbers/internal/config"
 	"github.com/team6083/part-numbers/internal/httpx"
 	"github.com/team6083/part-numbers/internal/metrics"
+	"github.com/team6083/part-numbers/internal/scheme"
 	"github.com/team6083/part-numbers/internal/store"
 )
 
@@ -42,11 +43,14 @@ type Deps struct {
 	Metrics       *metrics.Metrics
 	Authenticator Authenticator
 	Authorizer    Authorizer
-	Version       string
-	Commit        string
+	// Schemes is the numbering scheme registry; nil means scheme.Default()
+	// (only xxyy). Tests register extra schemes on their own registry.
+	Schemes *scheme.Registry
+	Version string
+	Commit  string
 }
 
-type registrar func(mux *httpx.Mux, d Deps)
+type registrar func(mux *httpx.Mux, a *App)
 
 var registrars []registrar
 
@@ -57,8 +61,9 @@ func register(r registrar) { registrars = append(registrars, r) }
 // standard middleware chain.
 func NewRouter(d Deps) http.Handler {
 	mux := httpx.NewMux()
+	a := newApp(d)
 	for _, r := range registrars {
-		r(mux, d)
+		r(mux, a)
 	}
 	var origins []string
 	if d.Config != nil {
