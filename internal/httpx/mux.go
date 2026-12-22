@@ -9,16 +9,24 @@ import (
 // the JSON error envelope, and so the matched route pattern reaches the access
 // log and metrics middleware.
 type Mux struct {
-	mux *http.ServeMux
+	mux      *http.ServeMux
+	patterns []string
 }
+
+// Patterns returns every pattern registered so far, in registration order.
+func (m *Mux) Patterns() []string { return append([]string(nil), m.patterns...) }
 
 func NewMux() *Mux { return &Mux{mux: http.NewServeMux()} }
 
 // Handle registers a handler for a "METHOD /path/{param}" pattern.
-func (m *Mux) Handle(pattern string, h http.Handler) { m.mux.Handle(pattern, h) }
+func (m *Mux) Handle(pattern string, h http.Handler) {
+	m.patterns = append(m.patterns, pattern)
+	m.mux.Handle(pattern, h)
+}
 
 // HandleFunc registers a handler function for a pattern.
 func (m *Mux) HandleFunc(pattern string, h func(http.ResponseWriter, *http.Request)) {
+	m.patterns = append(m.patterns, pattern)
 	m.mux.HandleFunc(pattern, h)
 }
 

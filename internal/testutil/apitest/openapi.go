@@ -25,9 +25,7 @@ var (
 
 func loadSpec() (validator.Validator, error) {
 	specOnce.Do(func() {
-		_, file, _, _ := runtime.Caller(0)
-		path := filepath.Join(filepath.Dir(file), "..", "..", "..", "api", "openapi.yaml")
-		raw, err := os.ReadFile(path)
+		raw, err := specBytes()
 		if err != nil {
 			specErr = err
 			return
@@ -53,6 +51,11 @@ func loadSpec() (validator.Validator, error) {
 		specVal = v
 	})
 	return specVal, specErr
+}
+
+func specBytes() ([]byte, error) {
+	_, file, _, _ := runtime.Caller(0)
+	return os.ReadFile(filepath.Join(filepath.Dir(file), "..", "..", "..", "api", "openapi.yaml"))
 }
 
 // validate checks req (and resp, when non-nil) against api/openapi.yaml and

@@ -148,6 +148,7 @@ func (e *Env) Do(t testing.TB, method, path, token string, body any, opts ...Cal
 	// Validate with a fresh body reader; the validator consumes it.
 	res.Body = io.NopCloser(bytes.NewReader(data))
 	validate(t, build(), res)
+	record(method, path, rec.Code)
 	return &Resp{Status: rec.Code, Header: rec.Header(), Body: data}
 }
 

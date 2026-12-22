@@ -44,8 +44,15 @@ var (
 
 // TestMain runs the package's tests and then removes the shared MongoDB
 // container. Use it from a package's TestMain.
-func TestMain(m *testing.M) {
+func TestMain(m *testing.M) { TestMainWith(m, nil) }
+
+// TestMainWith is TestMain with a hook that sees the exit code after the tests
+// ran (before the container is removed) and returns the code to exit with.
+func TestMainWith(m *testing.M, after func(code int) int) {
 	code := m.Run()
+	if after != nil {
+		code = after(code)
+	}
 	if mongoCtr != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		_ = testcontainers.TerminateContainer(mongoCtr, testcontainers.StopContext(ctx))

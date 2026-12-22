@@ -49,7 +49,12 @@ go vet ./...
 go test -race ./...   # needs Docker: tests start MongoDB with testcontainers
 ```
 
-The OpenAPI contract test lives in the Go tests (added in a later phase).
+Every request and response made through `internal/testutil/apitest` is validated
+against `api/openapi.yaml`. `internal/api/contract_test.go` additionally fails when a
+route and an OpenAPI operation do not match one to one, and the `internal/api` test
+run fails when a documented operation was never called with a documented status
+code (skipped with `-run` or `-short`). `docs/acceptance.md` maps the acceptance
+checklist to tests.
 
 ## Documentation
 

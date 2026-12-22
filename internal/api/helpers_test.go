@@ -13,7 +13,7 @@ import (
 	"github.com/team6083/part-numbers/internal/testutil/apitest"
 )
 
-func TestMain(m *testing.M) { testutil.TestMain(m) }
+func TestMain(m *testing.M) { testutil.TestMainWith(m, checkOperationCoverage) }
 
 type m = map[string]any
 

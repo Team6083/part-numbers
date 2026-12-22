@@ -73,3 +73,14 @@ func NewRouter(d Deps) http.Handler {
 		Logger: d.Logger, Metrics: d.Metrics, Version: d.Version, Commit: d.Commit, CORSOrigins: origins,
 	})
 }
+
+// RoutePatterns returns the ServeMux pattern ("GET /api/v1/orgs/{org}") of
+// every registered route. Used by the OpenAPI contract test.
+func RoutePatterns() []string {
+	mux := httpx.NewMux()
+	a := newApp(Deps{})
+	for _, r := range registrars {
+		r(mux, a)
+	}
+	return mux.Patterns()
+}
