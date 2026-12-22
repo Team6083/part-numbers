@@ -1,0 +1,124 @@
+package store
+
+import (
+	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
+)
+
+// Actor identifies who did something: the token's sub and display name.
+type Actor struct {
+	ID   string `bson:"id" json:"id"`
+	Name string `bson:"name" json:"name"`
+}
+
+// Visibility values of a project.
+const (
+	VisibilityPrivate  = "private"
+	VisibilityInternal = "internal"
+	VisibilityPublic   = "public"
+)
+
+// Item types and statuses.
+const (
+	ItemTypeAssembly = "assembly"
+	ItemTypePart     = "part"
+
+	StatusActive   = "active"
+	StatusObsolete = "obsolete"
+)
+
+// Binding scope types, subject types and roles.
+const (
+	ScopeOrg     = "org"
+	ScopeProject = "project"
+
+	SubjectGroup      = "group"
+	SubjectRealmRole  = "realm_role"
+	SubjectClientRole = "client_role"
+	SubjectUser       = "user"
+
+	RoleViewer = "viewer"
+	RoleEditor = "editor"
+	RoleAdmin  = "admin"
+)
+
+// Org is a team. Version starts at 1 and increases by one on every write.
+type Org struct {
+	ID        string    `bson:"_id" json:"id"`
+	Key       string    `bson:"key" json:"key"`
+	Name      string    `bson:"name" json:"name"`
+	Version   int64     `bson:"version" json:"version"`
+	CreatedAt time.Time `bson:"createdAt" json:"createdAt"`
+	UpdatedAt time.Time `bson:"updatedAt" json:"updatedAt"`
+}
+
+// Project belongs to an org.
+type Project struct {
+	ID          string `bson:"_id" json:"id"`
+	OrgID       string `bson:"orgId" json:"orgId"`
+	Key         string `bson:"key" json:"key"`
+	Name        string `bson:"name" json:"name"`
+	Visibility  string `bson:"visibility" json:"visibility"`
+	Prefix      string `bson:"prefix" json:"prefix"`
+	PrefixLower string `bson:"prefixLower" json:"-"`
+	Scheme      string `bson:"scheme" json:"scheme"`
+	// SchemeState belongs to the numbering scheme; only scheme code reads or
+	// writes it.
+	SchemeState bson.M `bson:"schemeState" json:"-"`
+	// TreeVersion increases on every tree change.
+	TreeVersion int64 `bson:"treeVersion" json:"-"`
+	// Version is the ETag version of the project settings document.
+	Version   int64     `bson:"version" json:"version"`
+	CreatedAt time.Time `bson:"createdAt" json:"createdAt"`
+	UpdatedAt time.Time `bson:"updatedAt" json:"updatedAt"`
+}
+
+// PrefixAlias is a retired prefix kept forever for its project.
+type PrefixAlias struct {
+	Prefix      string    `bson:"prefix"`
+	PrefixLower string    `bson:"prefixLower"`
+	ProjectID   string    `bson:"projectId"`
+	RetiredAt   time.Time `bson:"retiredAt"`
+}
+
+// Item is an allocated part number.
+type Item struct {
+	ID        string `bson:"_id" json:"id"`
+	ProjectID string `bson:"projectId" json:"projectId"`
+	Type      string `bson:"type" json:"type"`
+	Code      string `bson:"code" json:"code"`
+	// SchemeData belongs to the numbering scheme; only scheme code reads or
+	// writes it.
+	SchemeData  bson.M    `bson:"schemeData" json:"-"`
+	ParentID    *string   `bson:"parentId" json:"parentId"`
+	Name        string    `bson:"name" json:"name"`
+	Description string    `bson:"description" json:"description"`
+	Status      string    `bson:"status" json:"status"`
+	CreatedBy   Actor     `bson:"createdBy" json:"createdBy"`
+	Version     int64     `bson:"version" json:"version"`
+	CreatedAt   time.Time `bson:"createdAt" json:"createdAt"`
+	UpdatedAt   time.Time `bson:"updatedAt" json:"updatedAt"`
+}
+
+// Binding grants a subject a role on an org or project.
+type Binding struct {
+	ID          string    `bson:"_id" json:"id"`
+	ScopeType   string    `bson:"scopeType" json:"scopeType"`
+	ScopeID     string    `bson:"scopeId" json:"scopeId"`
+	SubjectType string    `bson:"subjectType" json:"subjectType"`
+	Subject     string    `bson:"subject" json:"subject"`
+	Role        string    `bson:"role" json:"role"`
+	CreatedBy   Actor     `bson:"createdBy" json:"createdBy"`
+	Version     int64     `bson:"version" json:"version"`
+	CreatedAt   time.Time `bson:"createdAt" json:"createdAt"`
+}
+
+// User is a profile cached from tokens so admins can search and bind people.
+// The _id is the token's sub.
+type User struct {
+	ID          string    `bson:"_id" json:"id"`
+	Email       string    `bson:"email" json:"email"`
+	Name        string    `bson:"name" json:"name"`
+	FirstSeenAt time.Time `bson:"firstSeenAt" json:"firstSeenAt"`
+}

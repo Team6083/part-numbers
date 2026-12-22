@@ -1,0 +1,44 @@
+# Local run: a single-node MongoDB replica set plus the service.
+# Set OIDC_ISSUER and ADMIN_ROLES for your Keycloak realm before starting:
+#   OIDC_ISSUER=https://keycloak.example.com/realms/example ADMIN_ROLES=part-numbers-admin \
+#     docker compose -f examples/docker-compose.yml up --build
+services:
+  mongo:
+    image: mongo:8
+    command: ["--replSet", "rs0", "--bind_ip_all"]
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test:
+        - CMD
+        - mongosh
+        - --quiet
+        - --eval
+        - "try { rs.status().ok } catch (e) { rs.initiate({_id: 'rs0', members: [{_id: 0, host: 'mongo:27017'}]}).ok }"
+      interval: 5s
+      timeout: 10s
+      retries: 20
+      start_period: 10s
+
+  part-numbers:
+    build:
+      context: ..
+    depends_on:
+      mongo:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+      - "9090:9090"
+    environment:
+      MONGO_URI: mongodb://mongo:27017/part-numbers?replicaSet=rs0
+      OIDC_ISSUER: ${OIDC_ISSUER:?set OIDC_ISSUER}
+      OIDC_AUDIENCE: part-numbers-api
+      ADMIN_ROLES: ${ADMIN_ROLES:?set ADMIN_ROLES}
+      ALLOWED_ROLES: ${ALLOWED_ROLES:-}
+      PUBLIC_PROJECTS_ENABLED: ${PUBLIC_PROJECTS_ENABLED:-false}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-}
+
+volumes:
+  mongo-data:

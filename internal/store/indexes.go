@@ -1,0 +1,46 @@
+package store
+
+import (
+	"context"
+	"fmt"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
+)
+
+// EnsureIndexes creates every index the service requires. It is
+// idempotent and safe to call on every start.
+func (s *Store) EnsureIndexes(ctx context.Context) error {
+	specs := []struct {
+		coll   *mongo.Collection
+		models []mongo.IndexModel
+	}{
+		{s.Orgs(), []mongo.IndexModel{
+			{Keys: bson.D{{Key: "key", Value: 1}}, Options: options.Index().SetUnique(true).SetName("key_unique")},
+		}},
+		{s.Projects(), []mongo.IndexModel{
+			{Keys: bson.D{{Key: "orgId", Value: 1}, {Key: "key", Value: 1}}, Options: options.Index().SetUnique(true).SetName("orgId_key_unique")},
+			{Keys: bson.D{{Key: "prefixLower", Value: 1}}, Options: options.Index().SetUnique(true).SetName("prefixLower_unique")},
+		}},
+		{s.PrefixAliases(), []mongo.IndexModel{
+			{Keys: bson.D{{Key: "prefixLower", Value: 1}}, Options: options.Index().SetUnique(true).SetName("prefixLower_unique")},
+		}},
+		{s.Items(), []mongo.IndexModel{
+			{Keys: bson.D{{Key: "projectId", Value: 1}, {Key: "code", Value: 1}}, Options: options.Index().SetUnique(true).SetName("projectId_code_unique")},
+			{Keys: bson.D{{Key: "projectId", Value: 1}, {Key: "parentId", Value: 1}}, Options: options.Index().SetName("projectId_parentId")},
+		}},
+		{s.Bindings(), []mongo.IndexModel{
+			{Keys: bson.D{{Key: "scopeType", Value: 1}, {Key: "scopeId", Value: 1}, {Key: "subjectType", Value: 1}, {Key: "subject", Value: 1}},
+				Options: options.Index().SetUnique(true).SetName("scope_subject_unique")},
+			{Keys: bson.D{{Key: "subjectType", Value: 1}, {Key: "subject", Value: 1}}, Options: options.Index().SetName("subject")},
+		}},
+		// users use _id = sub, which MongoDB indexes already.
+	}
+	for _, sp := range specs {
+		if _, err := sp.coll.Indexes().CreateMany(ctx, sp.models); err != nil {
+			return fmt.Errorf("create indexes on %s: %w", sp.coll.Name(), err)
+		}
+	}
+	return nil
+}

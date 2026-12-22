@@ -1,0 +1,14 @@
+# Binaries
+/bin/
+/part-numbers
+*.test
+*.out
+
+# Local configuration
+.env
+.env.local
+
+# Editors and OS
+.idea/
+.vscode/
+.DS_Store

@@ -1,0 +1,80 @@
+# Acceptance mapping
+
+Maps each acceptance item to the automated tests that cover it.
+Tests live in `internal/api` (API integration tests; every request and response is also
+validated against `api/openapi.yaml`), `internal/authz`, `internal/numbering`,
+`internal/scheme`, `internal/config` and `cmd/part-numbers`.
+
+Run: `go test -race -count=1 ./...` (needs Docker; MongoDB is started with testcontainers).
+
+## Numbering
+
+| Acceptance item | Tests (file) |
+| --- | --- |
+| A new project has only 0000; the first assembly is 01 and its first part 0101 | `TestItemNumbering` (`internal/api/items_test.go`), `TestCreateProject` (`projects_test.go`) |
+| With 0400 under 0200, a part under 0400 is 0401 | `TestItemPartNumberUnderOtherAssemblyKeepsXX` (`items_test.go`) |
+| A part created directly under 0000 is 0001, with an empty `folderPath` | `TestItemPartNumberUnderOtherAssemblyKeepsXX`, `TestItemFolderPathsExampleTree` (`items_tree_test.go`) |
+| Obsolete numbers are never allocated again | `TestItemNumbering`, `TestItemObsoleteRestore` (`items_tree_test.go`) |
+| Running out of 01–99 returns 409 `numbers_exhausted` (assemblies and parts) | `TestItemCreateExhaustion`, `TestItemCreatePartExhaustion` (`items_test.go`); pure function: `TestXXYYExhaustion` (`internal/scheme/xxyy_test.go`) |
+| Creating an assembly without `parentId` returns 400 | `TestItemCreateValidation` (`items_test.go`) |
+| 50 concurrent part creations all succeed with distinct numbers | `TestItemCreateConcurrent` (`items_test.go`) |
+| `6083-23-P-0401` splits correctly; the default prefix of two 16-character keys (33 characters) can be created | `TestSplitPartNumber` (`internal/numbering/numbering_test.go`), `TestMaximumLengthKeysFormValidPrefix` (`projects_test.go`), `TestLongKeyProjectEndToEnd` (`partnumbers_test.go`) |
+
+## Updates and folder paths
+
+| Acceptance item | Tests (file) |
+| --- | --- |
+| Every `folderPath` of the example tree is correct | `TestItemFolderPathsExampleTree` (`items_tree_test.go`), `TestFolderPaths` (`internal/numbering/tree_test.go`) |
+| Moving 0400 under 0300 updates the paths of 0400 and 0401; moving 0200 under 0400 returns 409 `invalid_parent` | `TestItemReparent` (`items_tree_test.go`), `TestFolderPathAfterReparent`, `TestWouldCycle` (`tree_test.go`) |
+| Concurrent reparents (A under B, B under A): only one succeeds | `TestItemConcurrentReparent` (`items_tree_test.go`) |
+| Obsoleting an assembly with active children returns 409 `has_active_children`; restoring a child of an obsolete parent returns 409 `parent_obsolete` | `TestItemObsoleteRestore` (`items_tree_test.go`) |
+| Obsoleting or moving 0000 returns 409 `top_assembly_immutable`; renaming the project leaves 0000's name unchanged | `TestItemReparent`, `TestItemObsoleteRestore`, `TestUpdateProject` (`projects_test.go`) |
+| Moving an obsolete assembly returns 400 | `TestItemReparent` (`items_tree_test.go`) |
+
+## Prefix changes
+
+| Acceptance item | Tests (file) |
+| --- | --- |
+| Anyone but a server admin (project admins included) gets 403 | `TestPrefixChangeRequiresServerAdmin` (`internal/api/prefix_test.go`) |
+| A missing or mismatched `confirmPrefix` returns 400 with an error on `details.fields.confirmPrefix` | `TestPrefixChangeConfirmAndValidation` (`prefix_test.go`) |
+| Taking another project's current prefix or alias returns 409 `prefix_taken`; going back to the project's own alias succeeds | `TestPrefixTakenAndAliasReuse`, `TestConcurrentPrefixClaimsHaveOneWinner` (`prefix_test.go`) |
+| After a change, `partNumber` uses the new prefix; the old number finds the same item with `matchedAlias` true | `TestPartNumberAfterPrefixChange` (`partnumbers_test.go`) |
+| Creating a project with `prefix` returns 400 | `TestCreateProject` (`projects_test.go`) |
+
+## Permissions
+
+| Acceptance item | Tests (file) |
+| --- | --- |
+| A viewer binding on `/6083` covers `/6083/mech` but not `/60831` | `TestGroupBindingMatching` (`internal/authz/authz_test.go`), `TestBindingsGrantAccess` (`internal/api/bindings_test.go`) |
+| An org editor is editor on every project of the org; a project-level viewer binding does not downgrade it | `TestOrgBindingNotDowngradedByProject` (`authz_test.go`) |
+| `private` is 404 to non-members; `internal` is readable but not writable by every signed-in user | `TestVisibility` (`authz_test.go`), `TestProjectVisibilityAndRoles` (`projects_test.go`), `TestItemPermissions` (`partnumbers_test.go`) |
+| An editor obsoleting gets 403 `forbidden`; a user outside `ALLOWED_ROLES` gets 403 `missing_role` | `TestItemPermissions` (`partnumbers_test.go`), `TestProjectVisibilityAndRoles` (`projects_test.go`) |
+| With `PUBLIC_PROJECTS_ENABLED=false`, anonymous reads of `public` return 401 and setting `public` returns 400; when enabled, anonymous reads work and omit `createdBy` | `TestPublicProjectsFlagOff`, `TestPublicProjectsFlagOn` (`projects_test.go`), `TestItemPublicAnonymousRead` (`partnumbers_test.go`) |
+
+## Numbering schemes
+
+| Acceptance item | Tests (file) |
+| --- | --- |
+| Creating a project without `scheme` gives `xxyy`; any other value returns 400 with an error on `details.fields.scheme` | `TestCreateProject` (`projects_test.go`), `TestSchemeNotRegisteredByDefault` (`partnumbers_test.go`) |
+| Updating a project with `scheme` returns 400 | `TestUpdateProject` (`projects_test.go`) |
+| The test-only serial scheme runs the whole flow (create, allocate, tree, reparent, obsolete and restore, `folderPath`, lookup by an old prefix) without changes to shared code | `TestSerialSchemeEndToEnd` (`partnumbers_test.go`), `TestSerialThroughInterface` (`internal/scheme/xxyy_test.go`) |
+| With `xxyy` and serial projects side by side, `/part-numbers/{partNumber}` resolves each correctly | `TestSerialSchemeEndToEnd` (`partnumbers_test.go`) |
+| With prefixes `ab` and `ab-cd`, `ab-cd-P-0401` resolves to `ab-cd` | `TestPartNumberLongestPrefixWins` (`partnumbers_test.go`), `TestSplitPartNumber` (`numbering_test.go`) |
+| A prefix change rewrites no item document | `TestPrefixChangeWritesNoItemsAndKeepsAliases` (`prefix_test.go`), `TestPartNumberAfterPrefixChange` (`partnumbers_test.go`) |
+
+## General
+
+| Acceptance item | Tests (file) |
+| --- | --- |
+| A key with upper case or `-` returns 400 (orgs and projects) | `TestOrgLifecycleAndConditionalRequests` (`orgs_test.go`), `TestCreateProject` (`projects_test.go`), `TestValidateKey` (`numbering_test.go`) |
+| A `PLATFORM_MODE` other than `standalone` fails startup with exit 1 | `TestPlatformModeNotStandaloneExitsOne` (`cmd/part-numbers/main_test.go`, runs `main()` in a child process and checks the exit code and stderr), `TestPlatformModeIntegratedRejected` (`internal/config/config_test.go`) |
+
+## Deliverables and contract test
+
+| Item | Test or check |
+| --- | --- |
+| Every request and response matches `api/openapi.yaml` | Built into `apitest.Env.Do` (`internal/testutil/apitest`); every API test goes through it |
+| Every operation in openapi.yaml has a registered route, and every route has an operation | `TestOpenAPIMatchesRoutes` (`internal/api/contract_test.go`) |
+| Every operation is called at least once with one of its documented status codes | Checked by the `internal/api` `TestMain` after all tests pass (`contract_test.go`, `helpers_test.go`); skipped with `-run` or `-short` |
+| openapi.yaml passes lint | The CI `openapi` job |
+| Docs, `.env.example`, Dockerfile, CI | Files present; the CI `docker` job checks that the image builds |

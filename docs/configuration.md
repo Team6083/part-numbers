@@ -1,0 +1,40 @@
+# Configuration
+
+part-numbers is configured only through environment variables. An empty value is
+treated as unset. At startup every setting is validated, all problems are printed
+together to stderr, and the process exits with status 1. On success one `starting`
+log line prints the effective configuration; passwords in `MONGO_URI` are masked.
+`.env.example` lists every variable with example values.
+
+Formats:
+
+* **Duration**: Go syntax (`30s`, `5m`, `1h30m`) plus a `d` unit for days (`90d`).
+* **Boolean**: anything accepted by Go's `strconv.ParseBool` (`true`, `false`, `1`, `0`, ...).
+* **List**: comma-separated; whitespace around entries is trimmed and empty entries are ignored.
+* **Role list**: a list where an entry without a colon is a realm role and
+  `client-id:role` is a client role. A token matches if it has any one entry.
+
+| Variable | Default | Required | Format | Meaning |
+| --- | --- | --- | --- | --- |
+| `LISTEN_ADDR` | `:8080` | no | `host:port` | Address of the business API. |
+| `METRICS_LISTEN_ADDR` | `:9090` | no | `host:port` or `off` | Address of the ops server (`/healthz`, `/readyz`, `/metrics`). `off` disables it. |
+| `LOG_LEVEL` | `info` | no | `debug`, `info`, `warn`, `error` | Log level. Other values are rejected. |
+| `SHUTDOWN_TIMEOUT` | `30s` | no | positive duration | How long in-flight requests may run after SIGTERM. |
+| `MONGO_URI` | none | yes | `mongodb://` or `mongodb+srv://` URI with the database in the path | MongoDB connection string. MongoDB must run as a replica set because transactions are required. |
+| `OIDC_ISSUER` | none | yes | `http(s)` URL | Issuer URL of the Keycloak realm. Discovery and JWKS are fetched lazily on the first token, so the service starts even if the identity provider is down. |
+| `OIDC_AUDIENCE` | none | yes | string | Value the access token's `aud` must contain (`part-numbers-api`). |
+| `OIDC_CLOCK_SKEW` | `60s` | no | non-negative duration | Tolerance for `exp` and `nbf`. |
+| `OIDC_GROUPS_CLAIM` | `groups` | no | claim name | Token claim holding group paths, used for group bindings. The Keycloak mapper must emit full paths (for example `/6083/mech`). |
+| `ALLOWED_ROLES` | unset (no restriction) | no | role list | Roles that may use the service. Callers matching `ADMIN_ROLES` always pass. Others get 403 `missing_role`. |
+| `ADMIN_ROLES` | none | yes | role list with at least one entry | Server administrators: all permissions everywhere, including creating orgs and changing prefixes. |
+| `PUBLIC_PROJECTS_ENABLED` | `false` | no | boolean | Allows `public` projects and anonymous reads of them. When false, setting a project to `public` returns 400 and existing `public` projects behave as `internal`. |
+| `PLATFORM_MODE` | `standalone` | no | `standalone` | Reserved for a future integrated mode. Any other value stops startup. |
+| `CORS_ALLOWED_ORIGINS` | unset (CORS off) | no | list of origins, each `https://host[:port]` style with no path | Exact-match allowed origins. Set only when the frontend is served from a different origin. |
+
+## Notes
+
+* The business API and the ops server are separate listeners. Do not expose the
+  ops port through an ingress.
+* Responses carry `X-App-Version` and `X-App-Commit`; these come from the build
+  (`-ldflags "-X main.version=... -X main.commit=..."`), not from the environment.
+* Keycloak setup is described in [keycloak.md](keycloak.md).
