@@ -515,10 +515,10 @@ func TestBOMCustomParts(t *testing.T) {
 
 func TestBOMPartbookLinesUnavailable(t *testing.T) {
 	w, tr := newBOMWorld(t)
-	w.code(w.addLine("6083", "23", lineBody(tr.a200, "partbook", "pb-42", 1)), 503, "upstream_unavailable")
+	w.code(w.addLine("6083", "23", lineBody(tr.a200, "partbook", pbA, 1)), 503, "upstream_unavailable")
 	w.wantDraftVersion("6083", "23", 0)
 	// Syntax errors are still reported first.
-	w.code(w.addLine("6083", "23", lineBody(tr.a200, "partbook", "pb-42", 0), apitest.InvalidRequest()), 400, "invalid_request")
+	w.code(w.addLine("6083", "23", lineBody(tr.a200, "partbook", pbA, 0), apitest.InvalidRequest()), 400, "invalid_request")
 }
 
 func TestBOMPermissions(t *testing.T) {

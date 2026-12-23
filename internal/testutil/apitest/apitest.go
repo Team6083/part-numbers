@@ -6,6 +6,7 @@ package apitest
 import (
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -32,15 +33,22 @@ type Env struct {
 	Metrics *metrics.Metrics
 	Deps    api.Deps
 	Logs    *LogBuffer
+	// Partbook is the fake partbook of WithPartbook, else nil.
+	Partbook *testutil.Partbook
 }
 
 // Option adjusts the environment before the handler is built.
 type Option func(*options)
 
 type options struct {
-	env    map[string]string
-	mutate func(*api.Deps)
+	env      map[string]string
+	mutate   func(*api.Deps)
+	partbook bool
 }
+
+// WithPartbook starts a fake partbook and configures the service to use it.
+// Variables given to WithEnv still win, for example PARTBOOK_TIMEOUT.
+func WithPartbook() Option { return func(o *options) { o.partbook = true } }
 
 // WithEnv overrides configuration variables (see testutil.Config).
 func WithEnv(kv map[string]string) Option { return func(o *options) { o.env = kv } }
@@ -91,7 +99,17 @@ func New(t *testing.T, opts ...Option) *Env {
 	}
 	st := testutil.NewStore(t)
 	iss := testutil.NewIssuer(t)
-	cfg := testutil.Config(t, iss.URL, o.env)
+	var pb *testutil.Partbook
+	env := o.env
+	if o.partbook {
+		pb = testutil.NewPartbook(t, iss)
+		env = map[string]string{
+			"PARTBOOK_BASE_URL": pb.URL, "PARTBOOK_CLIENT_ID": testutil.PartbookClientID,
+			"PARTBOOK_CLIENT_SECRET": testutil.PartbookClientSecret,
+		}
+		maps.Copy(env, o.env)
+	}
+	cfg := testutil.Config(t, iss.URL, env)
 	logs := &LogBuffer{}
 	logger := slog.New(slog.NewJSONHandler(io.MultiWriter(logs, io.Discard), &slog.HandlerOptions{Level: slog.LevelDebug}))
 	m := metrics.New()
@@ -115,5 +133,5 @@ func New(t *testing.T, opts ...Option) *Env {
 	h := api.NewRouter(deps)
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
-	return &Env{Handler: h, Server: srv, Store: st, Issuer: iss, Config: cfg, Metrics: m, Deps: deps, Logs: logs}
+	return &Env{Handler: h, Server: srv, Store: st, Issuer: iss, Config: cfg, Metrics: m, Deps: deps, Logs: logs, Partbook: pb}
 }

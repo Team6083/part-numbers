@@ -102,6 +102,9 @@ func PayloadTooLarge(limit int64) *APIError {
 func Internal() *APIError {
 	return NewError(http.StatusInternalServerError, "internal_error", "Internal server error.")
 }
+func UpstreamTimeout(message string) *APIError {
+	return NewError(http.StatusGatewayTimeout, "upstream_timeout", message)
+}
 func UpstreamUnavailable(message string) *APIError {
 	return NewError(http.StatusServiceUnavailable, "upstream_unavailable", message)
 }

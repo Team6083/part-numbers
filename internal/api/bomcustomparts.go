@@ -21,6 +21,7 @@ func init() {
 		mux.HandleFunc("GET "+bomPath+"/custom-parts", a.handle(a.listCustomParts))
 		mux.HandleFunc("POST "+bomPath+"/custom-parts", a.handle(a.createCustomPart))
 		mux.HandleFunc("PATCH "+bomPath+"/custom-parts/{customPartId}", a.handle(a.updateCustomPart))
+		mux.HandleFunc("POST "+bomPath+"/custom-parts/{customPartId}/link", a.handle(a.linkCustomPart))
 	})
 }
 

@@ -181,6 +181,40 @@ func (l *Local) IsAdminAnywhere(ctx context.Context, p *auth.Principal) (bool, e
 	return false, err
 }
 
+// HasScopeAnywhere looks at bindings only: visibility grants no more than
+// viewer, so it is not enough for the scopes this is asked about.
+func (l *Local) HasScopeAnywhere(ctx context.Context, p *auth.Principal, scope Scope) (bool, error) {
+	if !usable(p) {
+		return false, nil
+	}
+	if p.IsAdmin {
+		return true, nil
+	}
+	bs, err := l.matching(ctx, p, nil)
+	if err != nil {
+		return false, err
+	}
+	var orgs []string
+	for _, b := range bs {
+		if !RoleHasScope(b.Role, scope) {
+			continue
+		}
+		if b.ScopeType == store.ScopeProject {
+			return true, nil
+		}
+		orgs = append(orgs, b.ScopeID)
+	}
+	if len(orgs) == 0 {
+		return false, nil
+	}
+	// An org role counts only if the org has a project.
+	n, err := l.s.Projects().CountDocuments(ctx, bson.M{"orgId": bson.M{"$in": orgs}}, options.Count().SetLimit(1))
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
+}
+
 // visibilityFilter matches projects whose visibility alone makes them visible.
 func (l *Local) visibilityFilter(p *auth.Principal) bson.M {
 	switch {

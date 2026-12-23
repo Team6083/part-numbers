@@ -48,6 +48,27 @@ Use `name` for a realm role and `<client-id>:<role>` for a client role, for exam
 managed inside the service with bindings (groups, realm roles, client roles, users),
 not in Keycloak.
 
+## Service account for partbook
+
+Needed only when `PARTBOOK_BASE_URL` is set. part-numbers reads partbook as
+itself and never forwards a user's token.
+
+1. Create the client `part-numbers-svc`: confidential (client authentication on),
+   **Service accounts** on, standard flow off, direct access grants off, implicit
+   flow off.
+2. In its dedicated scope add an **Audience mapper**: Included Client Audience
+   `partbook-api`, add to access token on.
+3. Full scope allowed **off**; give the dedicated scope only the role of step 4.
+4. If partbook sets `ALLOWED_ROLES`, assign one of those roles to the service
+   account of `part-numbers-svc`. It only reads: never give it a role listed in
+   partbook's `MAINTAINER_ROLES`.
+5. Put the client id and secret in `PARTBOOK_CLIENT_ID` and
+   `PARTBOOK_CLIENT_SECRET`. Keep the secret in a secret store, not in the
+   repository.
+
+In a cluster with a NetworkPolicy, allow egress from part-numbers to partbook and
+to the Keycloak token endpoint.
+
 ## Token lifetimes and sessions
 
 * Access token lifespan: 5 minutes.

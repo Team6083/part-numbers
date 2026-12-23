@@ -645,8 +645,11 @@ paths:
           itself (409 `outside_subtree`).
         * `childKind` `custom`: `childId` must be a custom part of the same project (400)
           that is not linked to partbook (409 `custom_part_linked`).
-        * `childKind` `partbook`: needs partbook, which is not available (503
-          `upstream_unavailable`).
+        * `childKind` `partbook`: `childId` must be 24 lower case hexadecimal characters
+          (400) and a part partbook has (400, field error on `childId`). Partbook is asked
+          before the line is written and the cached data of the part is refreshed: 503
+          `upstream_unavailable` when it cannot be used or is not configured, 504
+          `upstream_timeout` when it does not answer in time. Inactive parts are accepted.
 
         The assembly can use a given child only once (409 `line_exists`). Adding a line
         increases the draft version.
@@ -681,12 +684,8 @@ paths:
         "412": {$ref: "#/components/responses/TreeConflict"}
         "413": {$ref: "#/components/responses/PayloadTooLarge"}
         "500": {$ref: "#/components/responses/InternalError"}
-        "503":
-          description: "`upstream_unavailable`: the line needs partbook, or the identity provider keys are not available."
-          content:
-            application/json:
-              schema: {$ref: "#/components/schemas/ErrorResponse"}
-              example: {error: {code: upstream_unavailable, message: Partbook is not configured.}}
+        "503": {$ref: "#/components/responses/PartbookUnavailable"}
+        "504": {$ref: "#/components/responses/PartbookTimeout"}
   /projects/{org}/{proj}/bom/lines/{lineId}:
     parameters:
       - {$ref: "#/components/parameters/OrgKey"}
@@ -843,6 +842,124 @@ paths:
         "428": {$ref: "#/components/responses/PreconditionRequired"}
         "500": {$ref: "#/components/responses/InternalError"}
         "503": {$ref: "#/components/responses/ServiceUnavailable"}
+  /projects/{org}/{proj}/bom/custom-parts/{customPartId}/link:
+    parameters:
+      - {$ref: "#/components/parameters/OrgKey"}
+      - {$ref: "#/components/parameters/ProjKey"}
+      - {$ref: "#/components/parameters/CustomPartId"}
+    post:
+      tags: [BOM]
+      operationId: linkBomCustomPart
+      summary: Link a custom part to a partbook part (bom:edit)
+      description: |
+        `If-Match` is the `ETag` of the custom part. The partbook part is read first (400,
+        field error on `partbookId`, when the id is not 24 lower case hexadecimal characters
+        or partbook has no such part). Then, at once:
+
+        * the custom part gets `linkedPartbookId` and becomes read-only; a link cannot be
+          undone;
+        * every draft line using it becomes a `partbook` line. Where the assembly already
+          has a line for that partbook part, the two merge into that line: quantities add up
+          and non-empty notes are joined with a newline. If a merged quantity would exceed
+          9999 or a merged note 500 characters, nothing changes and the answer is 400 with a
+          field error `out_of_range` on `partbookId`;
+        * its override becomes the override of the partbook part, or is dropped if that part
+          already has one.
+
+        Increases the draft version and is audit logged (`custom_part_link`).
+      parameters:
+        - {$ref: "#/components/parameters/IfMatch"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/CustomPartLinkInput"}
+      responses:
+        "200":
+          description: Linked.
+          headers:
+            ETag: {$ref: "#/components/headers/ETag"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CustomPartLinkResult"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "409":
+          description: "Business conflict, `custom_part_linked`: the part is already linked."
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ErrorResponse"}
+              examples:
+                custom_part_linked: {$ref: "#/components/examples/CustomPartLinked"}
+        "412": {$ref: "#/components/responses/TreeConflict"}
+        "413": {$ref: "#/components/responses/PayloadTooLarge"}
+        "428": {$ref: "#/components/responses/PreconditionRequired"}
+        "500": {$ref: "#/components/responses/InternalError"}
+        "503": {$ref: "#/components/responses/PartbookUnavailable"}
+        "504": {$ref: "#/components/responses/PartbookTimeout"}
+  /projects/{org}/{proj}/bom/partbook-refresh:
+    parameters:
+      - {$ref: "#/components/parameters/OrgKey"}
+      - {$ref: "#/components/parameters/ProjKey"}
+    post:
+      tags: [BOM]
+      operationId: refreshBomPartbook
+      summary: Refresh the cached partbook parts of the draft (bom:edit)
+      description: |
+        Reads every partbook part that a line or an override of the draft refers to again.
+        A cached part that partbook no longer has keeps its data and gets `status`
+        `missing`. The draft itself is not changed, so its version stays. The first call
+        that fails ends the request with 503 or 504; parts already read stay refreshed.
+      responses:
+        "200":
+          description: The number of cached parts rewritten, including those marked `missing`.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/PartbookRefreshResult"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "500": {$ref: "#/components/responses/InternalError"}
+        "503": {$ref: "#/components/responses/PartbookUnavailable"}
+        "504": {$ref: "#/components/responses/PartbookTimeout"}
+  /partbook/parts:
+    get:
+      tags: [BOM]
+      operationId: searchPartbookParts
+      summary: Search partbook parts by name (bom:edit on any project)
+      description: |
+        Passes the search on to partbook; only active parts are found. Needs a signed-in
+        caller who has `bom:edit` on at least one project (server admins count), else 403.
+        Manufacturer information is not part of a search result; it is read when a part
+        is added to a BOM.
+      parameters:
+        - name: q
+          in: query
+          required: true
+          description: Case-insensitive substring of the name; must not be blank.
+          schema: {type: string, maxLength: 200}
+        - name: limit
+          in: query
+          required: false
+          description: Most results to return. Values above 20 are clamped; values below 1 or not numeric return 400.
+          schema: {type: integer, minimum: 1, maximum: 20, default: 20}
+      responses:
+        "200":
+          description: The matching parts.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/PartbookPartList"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "500": {$ref: "#/components/responses/InternalError"}
+        "503": {$ref: "#/components/responses/PartbookUnavailable"}
+        "504": {$ref: "#/components/responses/PartbookTimeout"}
   /projects/{org}/{proj}/bom/totals:
     parameters:
       - {$ref: "#/components/parameters/OrgKey"}
@@ -870,8 +987,10 @@ paths:
         `items` lists every top-level assembly and every item that a line uses, ordered
         by `code`. `purchased` lists every partbook part and custom part that a line
         uses: partbook parts first, then custom parts, each by `name` and `id`. Partbook
-        display data (`name`, `brand`, `model`) is empty until partbook is integrated. The
-        `ETag` and `version` are the draft version.
+        data (`name`, `brand`, `model`, `status`, `categoryId` and the category path the
+        rules follow) comes from the local cache; this endpoint never calls partbook. The
+        `ETag` and `version` are the draft version; refreshing the cache does not change
+        them.
       security:
         - bearerAuth: []
         - {}
@@ -941,7 +1060,7 @@ paths:
           error on `targetId`). `materialId` is only allowed on a part.
         * `custom`: the custom part must belong to this project (400).
         * `partbook`: `targetId` must be 24 lower case hexadecimal characters (400);
-          partbook is not asked yet.
+          partbook is not asked.
         * `materialId` must be an active material (400, field error on `materialId`).
           Sending the override's current material again is accepted even if it has been
           retired since.
@@ -1038,7 +1157,8 @@ paths:
           `targetId`). The rule keeps working if the material is retired later.
         * `partbookCategory`: `targetId` must be 24 lower case hexadecimal characters
           (400) and a category that partbook confirms (400 if it does not, 503
-          `upstream_unavailable` if partbook cannot be reached or is not configured).
+          `upstream_unavailable` if partbook cannot be used or is not configured, 504
+          `upstream_timeout` if it does not answer in time).
 
         A second rule for the same target returns 409 `rule_exists`. Writes increase the
         draft version and are audit logged (`spare_rule_create`, `spare_rule_update`,
@@ -1072,12 +1192,8 @@ paths:
         "412": {$ref: "#/components/responses/TreeConflict"}
         "413": {$ref: "#/components/responses/PayloadTooLarge"}
         "500": {$ref: "#/components/responses/InternalError"}
-        "503":
-          description: "`upstream_unavailable`: a `partbookCategory` rule needs partbook, or the identity provider keys are not available."
-          content:
-            application/json:
-              schema: {$ref: "#/components/schemas/ErrorResponse"}
-              example: {error: {code: upstream_unavailable, message: Partbook is not configured.}}
+        "503": {$ref: "#/components/responses/PartbookUnavailable"}
+        "504": {$ref: "#/components/responses/PartbookTimeout"}
   /projects/{org}/{proj}/bom/spare-rules/{ruleId}:
     parameters:
       - {$ref: "#/components/parameters/OrgKey"}
@@ -1906,16 +2022,21 @@ components:
       description: |
         Display data of the child of a line; which properties are present depends on
         `childKind`. `item`: `partNumber`, `name`, `type`, `status`. `custom`: `name`,
-        `brand`, `model`, `linked` (true once linked to partbook). `partbook`: reserved,
-        empty for now.
+        `brand`, `model`, `linked` (true once linked to partbook). `partbook`: `name`,
+        `brand`, `model`, `status`, `categoryId` as cached from partbook, or nothing when
+        the part is not cached.
       properties:
         partNumber: {type: string}
         name: {type: string}
         type: {$ref: "#/components/schemas/ItemType"}
-        status: {$ref: "#/components/schemas/ItemStatus"}
+        status:
+          type: string
+          description: "An item: `active` or `obsolete`. A partbook part: `active`, `inactive` or `missing` (partbook no longer has it)."
+          enum: [active, obsolete, inactive, missing]
         brand: {type: string}
         model: {type: string}
         linked: {type: boolean}
+        categoryId: {type: string, description: The partbook category of a partbook part.}
     BomLine:
       type: object
       required: [id, parentItemId, parent, childKind, childId, child, quantity, note, problems, version, createdAt, updatedAt]
@@ -2004,6 +2125,43 @@ components:
         model: {type: string, maxLength: 100, description: Empty string clears.}
         url: {type: string, maxLength: 2000, description: Empty string clears.}
         note: {type: string, maxLength: 2000, description: Empty string clears.}
+    PartbookStatus:
+      type: string
+      description: "`missing`: partbook no longer has the part. Only on cached partbook parts."
+      enum: [active, inactive, missing]
+    CustomPartLinkInput:
+      type: object
+      additionalProperties: false
+      required: [partbookId]
+      properties:
+        partbookId: {type: string, description: "A partbook part id (24 lower case hexadecimal characters)."}
+    CustomPartLinkResult:
+      allOf:
+        - $ref: "#/components/schemas/CustomPart"
+        - type: object
+          required: [affectedLines]
+          properties:
+            affectedLines: {type: integer, minimum: 0, description: "Draft lines that used the custom part, merged ones included."}
+    PartbookRefreshResult:
+      type: object
+      required: [updated]
+      properties:
+        updated: {type: integer, minimum: 0}
+    PartbookPartList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/PartbookPart"}
+    PartbookPart:
+      type: object
+      required: [partbookId, name, categoryId, status]
+      properties:
+        partbookId: {type: string}
+        name: {type: string}
+        categoryId: {type: string}
+        status: {type: string, enum: [active, inactive]}
     BomSpareSource:
       type: string
       description: "Where the spares come from: `override` (the thing's override), `rule` (a spare rule) or `none` (0 spares)."
@@ -2033,13 +2191,15 @@ components:
       properties:
         kind: {type: string, enum: [partbook, custom]}
         id: {type: string, description: A partbook part id or a custom part id.}
-        name: {type: string, description: Empty for a partbook part until partbook is integrated.}
+        name: {type: string, description: Empty for a partbook part that is not cached.}
         brand: {type: string}
         model: {type: string}
         total: {type: integer, minimum: 0, maximum: 1000000000000000}
         spares: {type: integer, minimum: 0}
         required: {type: integer, minimum: 0}
         spareSource: {$ref: "#/components/schemas/BomSpareSource"}
+        status: {$ref: "#/components/schemas/PartbookStatus"}
+        categoryId: {type: string, description: The partbook category; only on cached partbook parts.}
     BomTotals:
       type: object
       required: [version, items, purchased]
@@ -2370,6 +2530,18 @@ components:
         application/json:
           schema: {$ref: "#/components/schemas/ErrorResponse"}
           example: {error: {code: internal_error, message: Internal server error.}}
+    PartbookUnavailable:
+      description: "`upstream_unavailable`: partbook is not configured or cannot be used, or the identity provider is not available."
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ErrorResponse"}
+          example: {error: {code: upstream_unavailable, message: Partbook is unavailable.}}
+    PartbookTimeout:
+      description: "`upstream_timeout`: partbook did not answer within `PARTBOOK_TIMEOUT`."
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ErrorResponse"}
+          example: {error: {code: upstream_timeout, message: Partbook did not answer in time.}}
     ServiceUnavailable:
       description: "`upstream_unavailable`: the identity provider keys are not available."
       content:

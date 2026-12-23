@@ -98,15 +98,6 @@ func checkRuleCount(field string, v *int, required bool) *httpx.FieldError {
 	return nil
 }
 
-// checkPartbookCategory is the one place that decides whether a partbook
-// category may be the target of a spare rule. Partbook is not integrated yet
-// and is treated as an unconfigured upstream; when the client exists this is
-// where the category is looked up, returning 400 invalid_request for an
-// unknown category.
-func (a *App) checkPartbookCategory(_ context.Context, _ string) error {
-	return httpx.UpstreamUnavailable("Partbook is not configured.")
-}
-
 // ---- list ----
 
 func (a *App) listSpareRules(w http.ResponseWriter, r *http.Request) error {
@@ -196,7 +187,7 @@ func (a *App) createSpareRule(w http.ResponseWriter, r *http.Request) error {
 		return aerr
 	}
 	if in.TargetKind == store.RulePartbookCategory {
-		if err := a.checkPartbookCategory(r.Context(), in.TargetID); err != nil {
+		if err := a.checkPartbookCategory(r.Context(), "targetId", in.TargetID); err != nil {
 			return err
 		}
 	}

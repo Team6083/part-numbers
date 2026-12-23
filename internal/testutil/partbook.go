@@ -1,0 +1,279 @@
+package testutil
+
+import (
+	"cmp"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/go-jose/go-jose/v4"
+	"github.com/go-jose/go-jose/v4/jwt"
+)
+
+// PartbookAudience is the audience partbook requires of a token.
+const PartbookAudience = "partbook-api"
+
+// The service account the issuer's token endpoint knows.
+const (
+	PartbookClientID     = "part-numbers-svc"
+	PartbookClientSecret = "test-client-secret"
+)
+
+// FakePart is a part of the fake partbook.
+type FakePart struct {
+	ID, Name, CategoryID string
+	Status               string // default active
+}
+
+// FakeManufacturerPart is a manufacturer part of the fake partbook.
+type FakeManufacturerPart struct {
+	CompanyID, MPN string
+	Status         string // default active
+}
+
+// Partbook is an in-process stand-in for the partbook API. It accepts only
+// bearer tokens of the issuer whose audience is PartbookAudience.
+type Partbook struct {
+	// URL is the base URL to configure, ending in /api/v1.
+	URL string
+
+	issuer *Issuer
+
+	mu         sync.Mutex
+	parts      map[string]FakePart
+	categories map[string][]string // id -> ancestor ids
+	mps        map[string][]FakeManufacturerPart
+	companies  map[string]string
+	status     int // != 0 answers every request with this status
+	delay      time.Duration
+	calls      map[string]int
+}
+
+// NewPartbook starts a fake partbook trusting issuer.
+func NewPartbook(tb testing.TB, issuer *Issuer) *Partbook {
+	tb.Helper()
+	p := &Partbook{
+		issuer: issuer, parts: map[string]FakePart{}, categories: map[string][]string{},
+		mps: map[string][]FakeManufacturerPart{}, companies: map[string]string{}, calls: map[string]int{},
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/parts", p.listParts)
+	mux.HandleFunc("GET /api/v1/parts/{id}", p.getPart)
+	mux.HandleFunc("GET /api/v1/parts/{id}/manufacturer-parts", p.getManufacturerParts)
+	mux.HandleFunc("GET /api/v1/categories/{id}", p.getCategory)
+	mux.HandleFunc("GET /api/v1/companies/{id}", p.getCompany)
+	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) { fakeError(w, 404, "not_found") })
+	srv := httptest.NewServer(p.gate(mux))
+	p.URL = srv.URL + "/api/v1"
+	tb.Cleanup(srv.Close)
+	return p
+}
+
+// AddCategory adds a category below the given ancestors, top-level first.
+func (p *Partbook) AddCategory(id string, ancestors ...string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.categories[id] = ancestors
+}
+
+// PutPart adds or replaces a part and its manufacturer parts.
+func (p *Partbook) PutPart(part FakePart, mps ...FakeManufacturerPart) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.parts[part.ID], p.mps[part.ID] = part, mps
+}
+
+// DeletePart removes a part; it then answers 404.
+func (p *Partbook) DeletePart(id string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.parts, id)
+}
+
+// AddCompany adds a company.
+func (p *Partbook) AddCompany(id, name string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.companies[id] = name
+}
+
+// Fail makes every request answer status (0 restores normal answers).
+func (p *Partbook) Fail(status int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.status = status
+}
+
+// Slow delays every answer by d.
+func (p *Partbook) Slow(d time.Duration) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.delay = d
+}
+
+// Calls counts the authorized requests to path, relative to /api/v1 and
+// without a query.
+func (p *Partbook) Calls(path string) int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.calls[path]
+}
+
+func fakeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func fakeError(w http.ResponseWriter, status int, code string) {
+	fakeJSON(w, status, map[string]any{"error": map[string]any{"code": code, "message": code, "details": map[string]any{}}})
+}
+
+func (p *Partbook) authorized(r *http.Request) bool {
+	raw, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok {
+		return false
+	}
+	tok, err := jwt.ParseSigned(raw, []jose.SignatureAlgorithm{jose.RS256})
+	if err != nil {
+		return false
+	}
+	var claims jwt.Claims
+	set := p.issuer.jwks()
+	if tok.Claims(&set, &claims) != nil {
+		return false
+	}
+	return claims.Validate(jwt.Expected{
+		Issuer: p.issuer.URL, AnyAudience: jwt.Audience{PartbookAudience}, Time: time.Now(),
+	}) == nil
+}
+
+func (p *Partbook) gate(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !p.authorized(r) {
+			fakeError(w, 401, "unauthenticated")
+			return
+		}
+		p.mu.Lock()
+		status, delay := p.status, p.delay
+		p.calls[strings.TrimPrefix(r.URL.Path, "/api/v1")]++
+		p.mu.Unlock()
+		if delay > 0 {
+			select {
+			case <-time.After(delay):
+			case <-r.Context().Done():
+				return
+			}
+		}
+		if status != 0 {
+			code := "internal_error"
+			if status == 404 {
+				code = "not_found"
+			}
+			fakeError(w, status, code)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func partJSON(part FakePart) map[string]any {
+	return map[string]any{
+		"id": part.ID, "name": part.Name, "categoryId": part.CategoryID, "status": cmp.Or(part.Status, "active"),
+		"version": 1, "description": "", "parameters": []any{},
+	}
+}
+
+func (p *Partbook) listParts(w http.ResponseWriter, r *http.Request) {
+	q := strings.ToLower(r.URL.Query().Get("q"))
+	limit := 50
+	if n, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && n > 0 {
+		limit = n
+	}
+	p.mu.Lock()
+	var found []FakePart
+	for _, part := range p.parts {
+		if cmp.Or(part.Status, "active") == "active" && strings.Contains(strings.ToLower(part.Name), q) {
+			found = append(found, part)
+		}
+	}
+	p.mu.Unlock()
+	slices.SortFunc(found, func(a, b FakePart) int { return cmp.Or(strings.Compare(a.Name, b.Name), strings.Compare(a.ID, b.ID)) })
+	var next any
+	if len(found) > limit {
+		found, next = found[:limit], "more"
+	}
+	items := []any{}
+	for _, part := range found {
+		items = append(items, partJSON(part))
+	}
+	fakeJSON(w, 200, map[string]any{"items": items, "nextCursor": next})
+}
+
+func (p *Partbook) getPart(w http.ResponseWriter, r *http.Request) {
+	p.mu.Lock()
+	part, ok := p.parts[r.PathValue("id")]
+	p.mu.Unlock()
+	if !ok {
+		fakeError(w, 404, "not_found")
+		return
+	}
+	fakeJSON(w, 200, partJSON(part))
+}
+
+func (p *Partbook) getManufacturerParts(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	want := cmp.Or(r.URL.Query().Get("status"), "active")
+	p.mu.Lock()
+	_, ok := p.parts[id]
+	mps := slices.Clone(p.mps[id])
+	p.mu.Unlock()
+	if !ok {
+		fakeError(w, 404, "not_found")
+		return
+	}
+	slices.SortStableFunc(mps, func(a, b FakeManufacturerPart) int {
+		return strings.Compare(strings.ToLower(a.MPN), strings.ToLower(b.MPN))
+	})
+	items := []any{}
+	for _, m := range mps {
+		if s := cmp.Or(m.Status, "active"); want == "all" || s == want {
+			items = append(items, map[string]any{"partId": id, "companyId": m.CompanyID, "mpn": m.MPN, "status": s})
+		}
+	}
+	fakeJSON(w, 200, map[string]any{"items": items})
+}
+
+func (p *Partbook) getCategory(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	p.mu.Lock()
+	anc, ok := p.categories[id]
+	p.mu.Unlock()
+	if !ok {
+		fakeError(w, 404, "not_found")
+		return
+	}
+	var parent any
+	if len(anc) > 0 {
+		parent = anc[len(anc)-1]
+	}
+	fakeJSON(w, 200, map[string]any{"id": id, "parentId": parent, "ancestorIds": append([]string{}, anc...), "name": id})
+}
+
+func (p *Partbook) getCompany(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	p.mu.Lock()
+	name, ok := p.companies[id]
+	p.mu.Unlock()
+	if !ok {
+		fakeError(w, 404, "not_found")
+		return
+	}
+	fakeJSON(w, 200, map[string]any{"id": id, "name": name})
+}

@@ -84,6 +84,8 @@ func TestAllErrorsCollected(t *testing.T) {
 		"CORS_ALLOWED_ORIGINS":    "https://*.example.com,https://ok.example.com/path",
 		"ALLOWED_ROLES":           "x:",
 		"OIDC_ISSUER":             "ftp://x",
+		"PARTBOOK_BASE_URL":       "partbook.example.com/api/v1",
+		"PARTBOOK_TIMEOUT":        "0s",
 	}
 	_, err := Load(env(m))
 	ce, ok := err.(*Error)
@@ -92,7 +94,8 @@ func TestAllErrorsCollected(t *testing.T) {
 	}
 	for _, want := range []string{"MONGO_URI is required", "OIDC_AUDIENCE is required", "ADMIN_ROLES is required",
 		"LOG_LEVEL", "SHUTDOWN_TIMEOUT", "OIDC_CLOCK_SKEW", "PUBLIC_PROJECTS_ENABLED", "PLATFORM_MODE",
-		"wildcards", "not an origin", "ALLOWED_ROLES", "OIDC_ISSUER"} {
+		"wildcards", "not an origin", "ALLOWED_ROLES", "OIDC_ISSUER", "PARTBOOK_BASE_URL", "PARTBOOK_CLIENT_ID",
+		"PARTBOOK_CLIENT_SECRET", "PARTBOOK_TIMEOUT"} {
 		found := false
 		for _, p := range ce.Problems {
 			if strings.Contains(p, want) {
@@ -145,6 +148,40 @@ func TestMaskedAttrs(t *testing.T) {
 	}
 	if got := MaskURI("mongodb://host/db"); got != "mongodb://host/db" {
 		t.Fatalf("mask changed a URI without credentials: %s", got)
+	}
+}
+
+func TestPartbookSettings(t *testing.T) {
+	c, err := Load(env(valid()))
+	if err != nil || c.PartbookBaseURL != "" || c.PartbookTimeout != 5*time.Second {
+		t.Fatalf("%v %+v", err, c)
+	}
+	m := valid()
+	m["PARTBOOK_BASE_URL"] = "https://partbook.example.com/api/v1"
+	m["PARTBOOK_CLIENT_SECRET"] = "hush-hush"
+	if _, err := Load(env(m)); err == nil || !strings.Contains(err.Error(), "PARTBOOK_CLIENT_ID is required") ||
+		strings.Contains(err.Error(), "hush-hush") {
+		t.Fatalf("err = %v", err)
+	}
+	m["PARTBOOK_CLIENT_ID"] = "part-numbers-svc"
+	m["PARTBOOK_TIMEOUT"] = "2s"
+	c, err = Load(env(m))
+	if err != nil || c.PartbookTimeout != 2*time.Second || c.PartbookClientSecret != "hush-hush" {
+		t.Fatalf("%v %+v", err, c)
+	}
+	attrs := func(c *Config) string {
+		var sb strings.Builder
+		for _, a := range c.Attrs() {
+			sb.WriteString(a.Key + "=" + a.Value.String() + "\n")
+		}
+		return sb.String()
+	}
+	if out := attrs(c); strings.Contains(out, "hush-hush") || !strings.Contains(out, "PARTBOOK_CLIENT_SECRET=set") {
+		t.Fatalf("secret not masked:\n%s", out)
+	}
+	c, err = Load(env(valid()))
+	if err != nil || !strings.Contains(attrs(c), "PARTBOOK_CLIENT_SECRET=unset") {
+		t.Fatalf("%v", err)
 	}
 }
 

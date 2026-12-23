@@ -14,6 +14,7 @@ import (
 
 	"github.com/team6083/part-numbers/internal/auth"
 	"github.com/team6083/part-numbers/internal/httpx"
+	"github.com/team6083/part-numbers/internal/partbook"
 	"github.com/team6083/part-numbers/internal/scheme"
 	"github.com/team6083/part-numbers/internal/store"
 )
@@ -34,6 +35,16 @@ func newApp(d Deps) *App {
 	}
 	if d.Logger == nil {
 		d.Logger = slog.Default()
+	}
+	if d.Partbook == nil {
+		var o partbook.Options
+		if c := d.Config; c != nil {
+			o = partbook.Options{
+				BaseURL: c.PartbookBaseURL, Issuer: c.OIDCIssuer, ClientID: c.PartbookClientID,
+				ClientSecret: c.PartbookClientSecret, Timeout: c.PartbookTimeout,
+			}
+		}
+		d.Partbook = partbook.New(o)
 	}
 	a := &App{Deps: d}
 	if d.Store != nil {

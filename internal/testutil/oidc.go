@@ -30,6 +30,10 @@ type Issuer struct {
 	nkeys  int
 	hits   atomic.Int64
 	jwkHit atomic.Int64
+
+	tokenFail bool
+	tokenTTL  time.Duration
+	tokenHit  atomic.Int64
 }
 
 type signingKey struct {
@@ -40,7 +44,7 @@ type signingKey struct {
 // NewIssuer starts the issuer and stops it when the test ends.
 func NewIssuer(tb testing.TB) *Issuer {
 	tb.Helper()
-	i := &Issuer{}
+	i := &Issuer{tokenTTL: 5 * time.Minute}
 	i.addKey(tb)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
@@ -53,6 +57,7 @@ func NewIssuer(tb testing.TB) *Issuer {
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"issuer":                                i.URL,
 			"jwks_uri":                              i.URL + "/protocol/openid-connect/certs",
+			"token_endpoint":                        i.URL + "/protocol/openid-connect/token",
 			"id_token_signing_alg_values_supported": []string{"RS256"},
 		})
 	})
@@ -65,6 +70,7 @@ func NewIssuer(tb testing.TB) *Issuer {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(i.jwks())
 	})
+	mux.HandleFunc("POST /protocol/openid-connect/token", i.serveToken(tb))
 	i.srv = httptest.NewServer(mux)
 	i.URL = i.srv.URL
 	tb.Cleanup(i.srv.Close)
@@ -99,6 +105,48 @@ func (i *Issuer) isDown() bool {
 	defer i.mu.Unlock()
 	return i.down
 }
+
+// serveToken is the client credentials grant for the one service account
+// (PartbookClientID); its tokens have the audience PartbookAudience.
+func (i *Issuer) serveToken(tb testing.TB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		i.tokenHit.Add(1)
+		i.mu.Lock()
+		fail, ttl := i.down || i.tokenFail, i.tokenTTL
+		i.mu.Unlock()
+		switch {
+		case fail:
+			http.Error(w, "down", http.StatusInternalServerError)
+		case r.PostFormValue("grant_type") != "client_credentials" || r.PostFormValue("client_id") != PartbookClientID ||
+			r.PostFormValue("client_secret") != PartbookClientSecret:
+			http.Error(w, "invalid_client", http.StatusUnauthorized)
+		default:
+			t := i.Token("service-account-" + PartbookClientID)
+			t.Audience = []string{PartbookAudience}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"access_token": i.Sign(tb, t), "token_type": "Bearer", "expires_in": int(ttl / time.Second),
+			})
+		}
+	}
+}
+
+// SetTokenFail makes the token endpoint answer 500.
+func (i *Issuer) SetTokenFail(fail bool) {
+	i.mu.Lock()
+	i.tokenFail = fail
+	i.mu.Unlock()
+}
+
+// SetTokenTTL sets the expires_in of service-account tokens.
+func (i *Issuer) SetTokenTTL(d time.Duration) {
+	i.mu.Lock()
+	i.tokenTTL = d
+	i.mu.Unlock()
+}
+
+// TokenRequests counts requests to the token endpoint.
+func (i *Issuer) TokenRequests() int64 { return i.tokenHit.Load() }
 
 // DiscoveryFetches and JWKSFetches count requests to the two endpoints.
 func (i *Issuer) DiscoveryFetches() int64 { return i.hits.Load() }

@@ -53,6 +53,9 @@ type Authorizer interface {
 	// first, then the bom scopes, each group in view, edit, admin (release)
 	// order.
 	MyScopes(ctx context.Context, p *auth.Principal, project *store.Project) ([]Scope, error)
+	// HasScopeAnywhere: p is server admin, or holds scope on at least one
+	// project (for actions that belong to no project).
+	HasScopeAnywhere(ctx context.Context, p *auth.Principal, scope Scope) (bool, error)
 	// CanViewOrg: org viewer (or better), or at least one project of the org
 	// is visible to p.
 	CanViewOrg(ctx context.Context, p *auth.Principal, orgID string) (bool, error)

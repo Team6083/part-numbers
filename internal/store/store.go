@@ -31,6 +31,7 @@ const (
 	CollCustomParts   = "customParts"
 	CollBOMOverrides  = "bomOverrides"
 	CollSpareRules    = "spareRules"
+	CollPartbookCache = "partbookCache"
 )
 
 // Store is a handle on one MongoDB database.
@@ -70,6 +71,8 @@ func (s *Store) BOMLines() *mongo.Collection      { return s.db.Collection(CollB
 func (s *Store) CustomParts() *mongo.Collection   { return s.db.Collection(CollCustomParts) }
 func (s *Store) BOMOverrides() *mongo.Collection  { return s.db.Collection(CollBOMOverrides) }
 func (s *Store) SpareRules() *mongo.Collection    { return s.db.Collection(CollSpareRules) }
+
+func (s *Store) PartbookCache() *mongo.Collection { return s.db.Collection(CollPartbookCache) }
 
 // Ping checks that the primary is reachable.
 func (s *Store) Ping(ctx context.Context) error {

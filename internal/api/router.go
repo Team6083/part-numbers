@@ -16,6 +16,7 @@ import (
 	"github.com/team6083/part-numbers/internal/config"
 	"github.com/team6083/part-numbers/internal/httpx"
 	"github.com/team6083/part-numbers/internal/metrics"
+	"github.com/team6083/part-numbers/internal/partbook"
 	"github.com/team6083/part-numbers/internal/scheme"
 	"github.com/team6083/part-numbers/internal/store"
 )
@@ -43,6 +44,8 @@ type Deps struct {
 	Metrics       *metrics.Metrics
 	Authenticator Authenticator
 	Authorizer    Authorizer
+	// Partbook reads purchased parts; nil builds a client from Config.
+	Partbook *partbook.Client
 	// Schemes is the numbering scheme registry; nil means scheme.Default()
 	// (only xxyy). Tests register extra schemes on their own registry.
 	Schemes *scheme.Registry

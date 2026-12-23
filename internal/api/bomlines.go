@@ -54,8 +54,9 @@ type bomParentView struct {
 
 // bomChildView is what a line shows of its child. Which fields are present
 // depends on the kind: an item has partNumber, name, type and status; a custom
-// part has name, brand, model and linked. It is empty for kinds whose data is
-// not available (partbook parts, until partbook is integrated).
+// part has name, brand, model and linked; a partbook part has name, brand,
+// model, status and categoryId from the cache, and nothing if it was never
+// cached.
 type bomChildView struct {
 	PartNumber string  `json:"partNumber,omitempty"`
 	Name       string  `json:"name,omitempty"`
@@ -64,6 +65,7 @@ type bomChildView struct {
 	Brand      *string `json:"brand,omitempty"`
 	Model      *string `json:"model,omitempty"`
 	Linked     *bool   `json:"linked,omitempty"`
+	CategoryID string  `json:"categoryId,omitempty"`
 }
 
 type bomLineView struct {
@@ -93,11 +95,18 @@ func (a *App) lineViews(ctx context.Context, proj *store.Project, lines []store.
 		return nil, err
 	}
 	items := bom.NewItems(list)
-	var customIDs []string
+	var customIDs, partbookIDs []string
 	for i := range lines {
-		if lines[i].ChildKind == store.ChildCustom {
+		switch lines[i].ChildKind {
+		case store.ChildCustom:
 			customIDs = append(customIDs, lines[i].ChildID)
+		case store.ChildPartbook:
+			partbookIDs = append(partbookIDs, lines[i].ChildID)
 		}
+	}
+	cached, err := a.cachedParts(ctx, partbookIDs)
+	if err != nil {
+		return nil, err
 	}
 	customs := map[string]*store.CustomPart{}
 	if len(customIDs) > 0 {
@@ -132,6 +141,10 @@ func (a *App) lineViews(ctx context.Context, proj *store.Project, lines []store.
 			if c := customs[l.ChildID]; c != nil {
 				linked := c.LinkedPartbookID != nil
 				v.Child = bomChildView{Name: c.Name, Brand: &c.Brand, Model: &c.Model, Linked: &linked}
+			}
+		case store.ChildPartbook:
+			if c := cached[l.ChildID]; c != nil {
+				v.Child = bomChildView{Name: c.Name, Brand: &c.Brand, Model: &c.Model, Status: c.Status, CategoryID: c.CategoryID}
 			}
 		}
 		out[i] = v
@@ -198,15 +211,6 @@ func checkLineNote(s string) *httpx.FieldError {
 	return nil
 }
 
-// checkPartbookChild is the one place that decides whether a partbook part
-// may be used by a line. Partbook is not integrated yet and is treated as an
-// unconfigured upstream; when the client exists this is where the part is
-// looked up (and the cache updated), returning 400 invalid_request for an
-// unknown part.
-func (a *App) checkPartbookChild(_ context.Context, _ string) error {
-	return httpx.UpstreamUnavailable("Partbook is not configured.")
-}
-
 func (a *App) createBOMLine(w http.ResponseWriter, r *http.Request) error {
 	acc, err := a.ProjectAccess(r, authz.BOMEdit, false)
 	if err != nil {
@@ -236,7 +240,8 @@ func (a *App) createBOMLine(w http.ResponseWriter, r *http.Request) error {
 		return aerr
 	}
 	if in.ChildKind == store.ChildPartbook {
-		if err := a.checkPartbookChild(r.Context(), in.ChildID); err != nil {
+		// Outside the transaction: no network calls inside one.
+		if err := a.checkPartbookChild(r.Context(), "childId", in.ChildID); err != nil {
 			return err
 		}
 	}

@@ -1,0 +1,287 @@
+// Package partbook reads purchased-part data from the partbook service with
+// this service's own service account. It only ever reads.
+//
+// Every failure is one of three kinds, told apart with errors.Is: ErrNotFound
+// (partbook says the object does not exist), ErrTimeout (partbook did not
+// answer in time) and ErrUnavailable (everything else, including a partbook
+// that is not configured and a token that cannot be obtained). Nothing is
+// retried.
+package partbook
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+)
+
+var (
+	// ErrUnavailable: partbook cannot be used.
+	ErrUnavailable = errors.New("partbook unavailable")
+	// ErrTimeout: a call to partbook took longer than the configured limit.
+	ErrTimeout = errors.New("partbook timeout")
+	// ErrNotFound: partbook answered 404 not_found.
+	ErrNotFound = errors.New("partbook object not found")
+	// ErrNotConfigured is the ErrUnavailable of a client without a base URL.
+	ErrNotConfigured = fmt.Errorf("%w: not configured", ErrUnavailable)
+)
+
+const (
+	// DefaultTimeout limits one call when Options.Timeout is zero.
+	DefaultTimeout = 5 * time.Second
+	// maxBody bounds a partbook answer; the manufacturer-part list of a part
+	// is not paginated and part pages carry every parameter.
+	maxBody = 8 << 20
+)
+
+// Options configure a Client.
+type Options struct {
+	// BaseURL is the root of the partbook API (…/api/v1). Empty makes every
+	// call fail with ErrNotConfigured.
+	BaseURL string
+	// Issuer is the OIDC issuer whose token endpoint issues the service
+	// account's tokens.
+	Issuer       string
+	ClientID     string
+	ClientSecret string
+	// Timeout limits each HTTP call.
+	Timeout time.Duration
+	// HTTPClient overrides the transport (tests).
+	HTTPClient *http.Client
+	// Now overrides the clock (tests).
+	Now func() time.Time
+}
+
+// Client talks to partbook. It performs no network I/O until first used.
+type Client struct {
+	base    string
+	timeout time.Duration
+	http    *http.Client
+	tokens  *tokenSource
+}
+
+// New builds a client.
+func New(o Options) *Client {
+	if o.Timeout <= 0 {
+		o.Timeout = DefaultTimeout
+	}
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	hc := &http.Client{}
+	if o.HTTPClient != nil {
+		*hc = *o.HTTPClient
+	}
+	// A redirect could resend the client secret or the token elsewhere.
+	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &Client{
+		base: strings.TrimRight(o.BaseURL, "/"), timeout: o.Timeout, http: hc,
+		tokens: &tokenSource{
+			issuer: o.Issuer, clientID: o.ClientID, secret: o.ClientSecret,
+			timeout: o.Timeout, http: hc, now: o.Now,
+		},
+	}
+}
+
+// Configured reports whether a base URL is set.
+func (c *Client) Configured() bool { return c.base != "" }
+
+// get reads base+path into dst.
+func (c *Client) get(ctx context.Context, path string, dst any) error {
+	if !c.Configured() {
+		return ErrNotConfigured
+	}
+	token, err := c.tokens.token(ctx)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrUnavailable, err)
+	}
+	cctx, cancel := context.WithTimeout(ctx, c.timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(cctx, http.MethodGet, c.base+path, nil)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrUnavailable, err)
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Authorization", "Bearer "+token)
+	// classify tells a call that ran out of time from any other failure.
+	classify := func(err error) error {
+		if ctx.Err() == nil && errors.Is(cctx.Err(), context.DeadlineExceeded) {
+			return fmt.Errorf("%w: GET %s: %w", ErrTimeout, path, err)
+		}
+		return fmt.Errorf("%w: GET %s: %w", ErrUnavailable, path, err)
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return classify(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	switch resp.StatusCode {
+	case http.StatusOK:
+		if err := json.NewDecoder(io.LimitReader(resp.Body, maxBody)).Decode(dst); err != nil {
+			return classify(err)
+		}
+		return nil
+	case http.StatusNotFound:
+		// Only partbook's own error envelope means the object is gone; a bare
+		// 404 from a proxy or a wrong base URL must not.
+		var body struct {
+			Error struct {
+				Code string `json:"code"`
+			} `json:"error"`
+		}
+		if json.NewDecoder(io.LimitReader(resp.Body, maxBody)).Decode(&body) == nil && body.Error.Code == "not_found" {
+			return fmt.Errorf("%w: GET %s", ErrNotFound, path)
+		}
+	case http.StatusUnauthorized:
+		c.tokens.forget(token)
+	}
+	return classify(fmt.Errorf("status %d", resp.StatusCode))
+}
+
+// Part is what this service keeps about a partbook part.
+type Part struct {
+	ID         string
+	Name       string
+	Brand      string // company of the first active manufacturer part
+	Model      string // mpn of the first active manufacturer part
+	CategoryID string
+	// CategoryPath is the category ids from the top-level category down to
+	// CategoryID.
+	CategoryPath []string
+	Status       string // active or inactive
+}
+
+// Memo remembers the categories and companies already read, so that one
+// request asks for each of them only once. It is not safe for concurrent use
+// and must not outlive the request.
+type Memo struct {
+	categories map[string][]string
+	companies  map[string]string
+}
+
+// NewMemo returns an empty memo.
+func NewMemo() *Memo {
+	return &Memo{categories: map[string][]string{}, companies: map[string]string{}}
+}
+
+type partDoc struct {
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	CategoryID string `json:"categoryId"`
+	Status     string `json:"status"`
+}
+
+// FetchPart reads a part with its category path, brand and model. ErrNotFound
+// means the part does not exist.
+func (c *Client) FetchPart(ctx context.Context, id string, memo *Memo) (*Part, error) {
+	if memo == nil {
+		memo = NewMemo()
+	}
+	var p partDoc
+	if err := c.get(ctx, "/parts/"+url.PathEscape(id), &p); err != nil {
+		return nil, err
+	}
+	out := &Part{ID: id, Name: p.Name, CategoryID: p.CategoryID, Status: p.Status}
+
+	path, err := c.CategoryPath(ctx, p.CategoryID, memo)
+	switch {
+	case errors.Is(err, ErrNotFound):
+		// Deleted between the two calls; keep what is known.
+		path = []string{p.CategoryID}
+	case err != nil:
+		return nil, err
+	}
+	out.CategoryPath = path
+
+	var mps struct {
+		Items []struct {
+			CompanyID string `json:"companyId"`
+			MPN       string `json:"mpn"`
+		} `json:"items"`
+	}
+	if err := c.get(ctx, "/parts/"+url.PathEscape(id)+"/manufacturer-parts?status=active", &mps); err != nil {
+		return nil, err
+	}
+	if len(mps.Items) == 0 {
+		return out, nil
+	}
+	out.Model = mps.Items[0].MPN
+	if out.Brand, err = c.companyName(ctx, mps.Items[0].CompanyID, memo); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// CategoryPath is the ids from the top-level category down to category id.
+// ErrNotFound means the category does not exist. memo may be nil.
+func (c *Client) CategoryPath(ctx context.Context, id string, memo *Memo) ([]string, error) {
+	if memo != nil {
+		if p, ok := memo.categories[id]; ok {
+			return p, nil
+		}
+	}
+	var cat struct {
+		AncestorIDs []string `json:"ancestorIds"`
+	}
+	if err := c.get(ctx, "/categories/"+url.PathEscape(id), &cat); err != nil {
+		return nil, err
+	}
+	path := append(append([]string{}, cat.AncestorIDs...), id)
+	if memo != nil {
+		memo.categories[id] = path
+	}
+	return path, nil
+}
+
+// companyName is "" for a company that no longer exists.
+func (c *Client) companyName(ctx context.Context, id string, memo *Memo) (string, error) {
+	if n, ok := memo.companies[id]; ok {
+		return n, nil
+	}
+	var co struct {
+		Name string `json:"name"`
+	}
+	if err := c.get(ctx, "/companies/"+url.PathEscape(id), &co); err != nil && !errors.Is(err, ErrNotFound) {
+		return "", err
+	}
+	memo.companies[id] = co.Name
+	return co.Name, nil
+}
+
+// Hit is one search result.
+type Hit struct {
+	ID         string
+	Name       string
+	CategoryID string
+	Status     string
+}
+
+// Search returns at most limit active parts whose name contains q, in
+// partbook's order.
+func (c *Client) Search(ctx context.Context, q string, limit int) ([]Hit, error) {
+	var page struct {
+		Items []partDoc `json:"items"`
+	}
+	query := url.Values{"q": {q}, "limit": {strconv.Itoa(limit)}}
+	if err := c.get(ctx, "/parts?"+query.Encode(), &page); err != nil {
+		// The list endpoint never answers not_found for a correct base URL.
+		if errors.Is(err, ErrNotFound) {
+			return nil, fmt.Errorf("%w: %v", ErrUnavailable, err)
+		}
+		return nil, err
+	}
+	if len(page.Items) > limit {
+		page.Items = page.Items[:limit]
+	}
+	out := make([]Hit, len(page.Items))
+	for i, p := range page.Items {
+		out[i] = Hit{ID: p.ID, Name: p.Name, CategoryID: p.CategoryID, Status: p.Status}
+	}
+	return out, nil
+}

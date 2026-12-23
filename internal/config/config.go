@@ -28,6 +28,12 @@ type Config struct {
 	OIDCClockSkew   time.Duration
 	OIDCGroupsClaim string
 
+	// PartbookBaseURL is empty when partbook is not configured.
+	PartbookBaseURL      string
+	PartbookClientID     string
+	PartbookClientSecret string // secret: never log it
+	PartbookTimeout      time.Duration
+
 	// AllowedRoles is nil when ALLOWED_ROLES is unset (no restriction).
 	AllowedRoles *RoleList
 	AdminRoles   RoleList
@@ -96,6 +102,24 @@ func Load(getenv func(string) string) (*Config, error) {
 	c.OIDCClockSkew = l.duration("OIDC_CLOCK_SKEW", 60*time.Second, false)
 	c.OIDCGroupsClaim = l.str("OIDC_GROUPS_CLAIM", "groups")
 
+	c.PartbookBaseURL = l.str("PARTBOOK_BASE_URL", "")
+	c.PartbookClientID = l.str("PARTBOOK_CLIENT_ID", "")
+	c.PartbookClientSecret = l.str("PARTBOOK_CLIENT_SECRET", "")
+	if c.PartbookBaseURL != "" {
+		u, err := url.Parse(c.PartbookBaseURL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" ||
+			u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+			l.fail("PARTBOOK_BASE_URL must be an http(s) URL without credentials, query or fragment")
+		}
+		if c.PartbookClientID == "" {
+			l.fail("PARTBOOK_CLIENT_ID is required when PARTBOOK_BASE_URL is set")
+		}
+		if c.PartbookClientSecret == "" {
+			l.fail("PARTBOOK_CLIENT_SECRET is required when PARTBOOK_BASE_URL is set")
+		}
+	}
+	c.PartbookTimeout = l.duration("PARTBOOK_TIMEOUT", 5*time.Second, true)
+
 	if v := l.str("ALLOWED_ROLES", ""); v != "" {
 		rl, err := ParseRoleList(v)
 		if err != nil {
@@ -146,6 +170,12 @@ func (c *Config) Attrs() []slog.Attr {
 		}
 		return r.String()
 	}
+	secret := func(s string) string {
+		if s == "" {
+			return "unset"
+		}
+		return "set"
+	}
 	return []slog.Attr{
 		slog.String("LISTEN_ADDR", c.ListenAddr),
 		slog.String("METRICS_LISTEN_ADDR", c.MetricsListenAddr),
@@ -156,6 +186,10 @@ func (c *Config) Attrs() []slog.Attr {
 		slog.String("OIDC_AUDIENCE", c.OIDCAudience),
 		slog.String("OIDC_CLOCK_SKEW", c.OIDCClockSkew.String()),
 		slog.String("OIDC_GROUPS_CLAIM", c.OIDCGroupsClaim),
+		slog.String("PARTBOOK_BASE_URL", MaskURI(c.PartbookBaseURL)),
+		slog.String("PARTBOOK_CLIENT_ID", c.PartbookClientID),
+		slog.String("PARTBOOK_CLIENT_SECRET", secret(c.PartbookClientSecret)),
+		slog.String("PARTBOOK_TIMEOUT", c.PartbookTimeout.String()),
 		slog.String("ALLOWED_ROLES", roles(c.AllowedRoles)),
 		slog.String("ADMIN_ROLES", c.AdminRoles.String()),
 		slog.Bool("PUBLIC_PROJECTS_ENABLED", c.PublicProjectsEnabled),

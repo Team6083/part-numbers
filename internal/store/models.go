@@ -234,3 +234,31 @@ type SpareRule struct {
 	CreatedAt  time.Time `bson:"createdAt" json:"createdAt"`
 	UpdatedAt  time.Time `bson:"updatedAt" json:"updatedAt"`
 }
+
+// Partbook cache statuses: partbook's own two, and PartbookMissing for a part
+// partbook no longer has.
+const (
+	PartbookActive   = "active"
+	PartbookInactive = "inactive"
+	PartbookMissing  = "missing"
+)
+
+// PartbookPart is the cached data of one partbook part, shared by all
+// projects. It is written only when partbook is read, so it can be shown while
+// partbook is down.
+type PartbookPart struct {
+	ID         string `bson:"_id" json:"id"`
+	PartbookID string `bson:"partbookId" json:"partbookId"`
+	Name       string `bson:"name" json:"name"`
+	Brand      string `bson:"brand" json:"brand"`
+	Model      string `bson:"model" json:"model"`
+	CategoryID string `bson:"categoryId" json:"categoryId"`
+	// CategoryPath is the category ids from the top-level one down to
+	// CategoryID; spare rules are looked up along it.
+	CategoryPath []string  `bson:"categoryPath" json:"categoryPath"`
+	Status       string    `bson:"status" json:"status"`
+	FetchedAt    time.Time `bson:"fetchedAt" json:"fetchedAt"`
+	Version      int64     `bson:"version" json:"version"`
+	CreatedAt    time.Time `bson:"createdAt" json:"createdAt"`
+	UpdatedAt    time.Time `bson:"updatedAt" json:"updatedAt"`
+}

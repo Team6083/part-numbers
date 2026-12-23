@@ -44,6 +44,9 @@ type totalsPurchasedView struct {
 	Spares      int64  `json:"spares"`
 	Required    int64  `json:"required"`
 	SpareSource string `json:"spareSource"`
+	// Status and CategoryID are set for cached partbook parts only.
+	Status     string `json:"status,omitempty"`
+	CategoryID string `json:"categoryId,omitempty"`
 }
 
 type totalsView struct {
@@ -64,7 +67,7 @@ func findAll[T any](a *App, r *http.Request, coll string, filter bson.M) ([]T, e
 
 // getTotals answers GET .../totals with a fixed number of queries: the
 // draft, the items, the lines, the overrides, the rules, the custom parts and
-// the materials.
+// the materials, and the cached partbook parts. It never calls partbook.
 func (a *App) getTotals(w http.ResponseWriter, r *http.Request) error {
 	acc, err := a.ProjectAccess(r, authz.BOMView, true)
 	if err != nil {
@@ -99,9 +102,21 @@ func (a *App) getTotals(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 
-	// Partbook category paths come from the partbook cache, which does not
-	// exist yet; until then a partbook part has no category and no rule.
-	res := bom.Calculate(bom.Input{Items: items, Lines: lines, Overrides: overrides, Rules: rules})
+	var partbookIDs []string
+	for i := range lines {
+		if lines[i].ChildKind == store.ChildPartbook {
+			partbookIDs = append(partbookIDs, lines[i].ChildID)
+		}
+	}
+	cached, err := a.cachedParts(ctx, partbookIDs)
+	if err != nil {
+		return err
+	}
+	paths := make(map[string][]string, len(cached))
+	for id, c := range cached {
+		paths[id] = c.CategoryPath
+	}
+	res := bom.Calculate(bom.Input{Items: items, Lines: lines, Overrides: overrides, Rules: rules, CategoryPaths: paths})
 
 	// Which items to show: the top-level assemblies and every item that a
 	// line uses.
@@ -162,6 +177,9 @@ func (a *App) getTotals(w http.ResponseWriter, r *http.Request) error {
 		v := totalsPurchasedView{Kind: k.Kind, ID: k.ID, Total: am.Total, Spares: am.Spares, Required: am.Required, SpareSource: am.SpareSource}
 		if c := customByID[k.ID]; c != nil && k.Kind == store.ChildCustom {
 			v.Name, v.Brand, v.Model = c.Name, c.Brand, c.Model
+		}
+		if c := cached[k.ID]; c != nil && k.Kind == store.ChildPartbook {
+			v.Name, v.Brand, v.Model, v.Status, v.CategoryID = c.Name, c.Brand, c.Model, c.Status, c.CategoryID
 		}
 		out.Purchased = append(out.Purchased, v)
 	}

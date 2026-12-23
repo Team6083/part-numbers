@@ -44,8 +44,8 @@ func wantRow(t *testing.T, row m, total, spares int, source string) {
 	}
 }
 
-// insertLine adds a line straight to the store: partbook lines cannot be
-// created through the API yet.
+// insertLine adds a line straight to the store: it needs no partbook and is
+// fast enough for large drafts.
 func (w *world) insertLine(projectID, parent, kind, child string, qty int) {
 	w.t.Helper()
 	t := time.Now().UTC()

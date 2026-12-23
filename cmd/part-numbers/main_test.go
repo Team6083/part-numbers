@@ -48,3 +48,17 @@ func TestPlatformModeNotStandaloneExitsOne(t *testing.T) {
 		t.Fatalf("exit %d, stderr %q; want exit 1 naming PLATFORM_MODE", code, stderr)
 	}
 }
+
+func TestPartbookWithoutClientIDExitsOne(t *testing.T) {
+	code, stderr := runMain(t,
+		"MONGO_URI=mongodb://127.0.0.1:1/pn",
+		"OIDC_ISSUER=https://idp.example.test/realms/x",
+		"OIDC_AUDIENCE=part-numbers-api",
+		"ADMIN_ROLES=pn-admin",
+		"PARTBOOK_BASE_URL=https://partbook.example.test/api/v1",
+		"PARTBOOK_CLIENT_SECRET=x",
+	)
+	if code != 1 || !strings.Contains(stderr, "PARTBOOK_CLIENT_ID") {
+		t.Fatalf("exit %d, stderr %q; want exit 1 naming PARTBOOK_CLIENT_ID", code, stderr)
+	}
+}

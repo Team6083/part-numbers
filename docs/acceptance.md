@@ -3,7 +3,8 @@
 Maps each acceptance item to the automated tests that cover it.
 Tests live in `internal/api` (API integration tests; every request and response is also
 validated against `api/openapi.yaml`), `internal/authz`, `internal/numbering`,
-`internal/scheme`, `internal/config` and `cmd/part-numbers`.
+`internal/scheme`, `internal/config`, `internal/partbook` and `cmd/part-numbers`. Partbook is
+a fake HTTP server (`internal/testutil/partbook.go`) that can answer normally, 404, 500 or slowly.
 
 Run: `go test -race -count=1 ./...` (needs Docker; MongoDB is started with testcontainers).
 
@@ -83,22 +84,37 @@ Run: `go test -race -count=1 ./...` (needs Docker; MongoDB is started with testc
 | Concurrent writers to one draft, on one or on several replicas, never lose a version increment | `TestBOMConcurrentDraftWrites` |
 | A line created while its item is being moved out from under its assembly never leaves an illegal line | `TestBOMLineCreationRacesReparent` |
 | Custom parts: field limits and URL check; `?linked=false` and `?linked=true` filter; `""` clears optional text; a linked custom part cannot be changed or used by a new line (409 `custom_part_linked`) | `TestBOMCustomParts` |
-| A `partbook` line returns 503 `upstream_unavailable` while partbook is not available | `TestBOMPartbookLinesUnavailable` |
 | A viewer reads the BOM but cannot write (403); an editor writes; a `private` project's BOM is 404 to non-members; a `public` project's BOM is readable anonymously (when enabled) and omits `createdBy` | `TestBOMPermissions`, `TestBOMPublicDisabled` |
 | `myScopes` lists the numbering scopes, then the BOM scopes, for viewer, editor, admin, server admin and anonymous callers | `TestMyScopesIncludeBOM` (`bom_test.go`), `TestServerAdminAndScopes` (`internal/authz/authz_test.go`) |
 | The swerve example: with 0000 using 0100 x1, 0100 using 0700 x4 and bearing B x2, and 0700 using bearing B x3, bearing B has total 14 | `TestTotalsSwerveExample` (`internal/bom/totals_test.go`) |
 | Three levels (0000 uses 0200 x2, 0200 uses 0400 x3, 0400 uses 0401 x2): 0401 has total 12 | `TestTotalsThreeLevels` (`totals_test.go`), `TestBOMTotals` (`internal/api/bomtotals_test.go`) |
 | An assembly no line connects to a top-level assembly, and everything below it, has total 0 and no spares; lines of obsolete items still count | `TestTotalsDisconnectedSubtreeIsZero`, `TestTotalsIgnoreIllegalLinesAndCountObsolete` (`totals_test.go`), `TestBOMTotals` |
 | An override's spares beat the rules; without one the rule of the effective material applies; overriding the material switches to the new material's rule | `TestSpareRules` (`totals_test.go`), `TestBOMTotals`, `TestBOMOverrides` (`bomtotals_test.go`) |
-| A partbook category with a rule gives it to a subcategory without one; a subcategory with its own rule uses that | `TestSpareRulePartbookCategoryNearestWins` (`totals_test.go`); the HTTP case comes with the partbook client (categories are not available until then) |
+| A partbook category with a rule gives it to a subcategory without one; a subcategory with its own rule uses that | `TestSpareRulePartbookCategoryNearestWins` (`totals_test.go`); `TestBOMPartbookCategoryRules` (`bompartbook_test.go`) |
 | Ratio 0.5, add 0, min 1: totals 1, 3 and 10 give spares 1, 2 and 5; the formula is integer math and totals cannot overflow | `TestSpareFormula`, `TestTotalsSaturate`, `TestRatio` (`totals_test.go`) |
 | A draft of 500 lines answers `/totals` within 200 ms (the pure calculation is benchmarked; the timing assertion is skipped under `-race`) | `TestBOMTotalsPerformance500Lines` (`bomtotals_test.go`), `BenchmarkCalculate500Lines` (`totals_test.go`) |
 | `/totals` lists the top-level assemblies and every used item with their effective material and revision, and the used partbook and custom parts, with `spareSource` | `TestBOMTotals` |
 | Overrides: `If-None-Match: *` creates (a second create is 412), `If-Match` replaces (stale or missing is 412), neither is 428; both fields `null` on replace deletes (204) and on create is 400; targets and `materialId` are validated; a retired current material is still accepted on replace; DELETE needs `If-Match` | `TestBOMOverrides`; pure function: `TestPutPrecondition` (`internal/httpx/httpx_test.go`) |
 | Spare rules: `ratio` is read exactly (0 to 10, at most two decimals, never rounded; three decimals return 400); `add` and `min` 0 to 9999; a second rule for a target returns 409 `rule_exists`; PATCH changes `ratio`, `add` and `min` only; DELETE returns 204 | `TestBOMSpareRules` |
-| A `material` rule needs an active material and keeps working after the material is retired; a `partbookCategory` rule needs a 24 hex id and returns 503 `upstream_unavailable` until partbook is available | `TestBOMSpareRules` |
+| A `material` rule needs an active material and keeps working after the material is retired; a `partbookCategory` rule needs a 24 hex id of a category partbook has (400), and returns 503 `upstream_unavailable` or 504 `upstream_timeout` when partbook cannot answer | `TestBOMSpareRules`, `TestBOMPartbookCategoryRules`, `TestBOMPartbookOutage` |
 | Spare rule create, update and delete write audit log lines (and overrides do not) | `TestBOMSpareRules` |
 | A viewer reads totals, overrides and rules but cannot write them (403); an editor writes; a `private` project is 404 to non-members; a `public` project is readable anonymously | `TestBOMTotalsPermissions` |
+
+## Custom purchased parts and partbook
+
+| Acceptance item | Tests (file) |
+| --- | --- |
+| Linking a custom part turns every draft reference into the partbook part; where the assembly already has that part the quantities (and notes) merge; the partbook override wins over the custom one; audit `custom_part_link` | `TestBOMLinkCustomPart` (`internal/api/bompartbook_test.go`) |
+| A merge beyond 9999 pieces or 500 note characters returns 400 and changes nothing | `TestBOMLinkMergeLimits` |
+| A linked custom part cannot be changed or used by a new line (409 `custom_part_linked`) | `TestBOMLinkCustomPart`, `TestBOMCustomParts` (`bom_test.go`) |
+| Releases made before a link are unchanged | Not covered: releases do not exist yet |
+| Adding a `partbook` line checks the part and fills the cache (category path, first active manufacturer part, company name); unknown parts return 400; lines and totals show the cache without calling partbook | `TestBOMPartbookLines`; `TestFetchPart` (`internal/partbook/client_test.go`) |
+| With partbook answering 500 or timing out, adding a partbook line, linking, refreshing, searching and adding a category rule return 503 or 504; reading the draft, lines and totals and adding item lines work | `TestBOMPartbookOutage`, `TestBOMPartbookTokenFailure`; `TestErrors` (`client_test.go`) |
+| A part partbook answers 404 for is kept in the cache with `status` `missing`; refresh counts it and leaves the draft version | `TestBOMPartbookRefreshAndMissing` |
+| Listing `missing` parts in release warnings | Not covered: releases do not exist yet |
+| Without `PARTBOOK_BASE_URL` the service starts and partbook operations return 503; with it but without `PARTBOOK_CLIENT_ID` startup fails | `TestBOMPartbookNotConfigured`, `TestBOMPartbookLinesUnavailable` (`bom_test.go`), `TestPartbookSettings` (`internal/config/config_test.go`), `TestPartbookWithoutClientIDExitsOne` (`cmd/part-numbers/main_test.go`) |
+| The service token is requested with client credentials, cached until 30 s before expiry, shared by concurrent callers and never logged | `TestTokenIsCachedAndRefetched`, `TestConcurrentCallersShareOneTokenFetch`, `TestTokenFailureIsNotCached` (`client_test.go`), `TestBOMPartbookTokenFailure` |
+| Search needs `bom:edit` on some project (403 otherwise, 401 anonymous) and does not write the cache | `TestBOMPartbookSearch` |
 
 ## Numbering schemes
 
