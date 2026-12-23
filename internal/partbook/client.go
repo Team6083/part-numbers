@@ -281,7 +281,7 @@ func (c *Client) Search(ctx context.Context, q string, limit int) ([]Hit, error)
 	}
 	out := make([]Hit, len(page.Items))
 	for i, p := range page.Items {
-		out[i] = Hit{ID: p.ID, Name: p.Name, CategoryID: p.CategoryID, Status: p.Status}
+		out[i] = Hit(p)
 	}
 	return out, nil
 }
