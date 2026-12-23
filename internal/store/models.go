@@ -21,8 +21,9 @@ const (
 
 // Item types and statuses.
 const (
-	ItemTypeAssembly = "assembly"
-	ItemTypePart     = "part"
+	ItemTypeAssembly  = "assembly"
+	ItemTypePart      = "part"
+	ItemTypeMultibody = "multibody"
 
 	StatusActive   = "active"
 	StatusObsolete = "obsolete"
@@ -92,6 +93,9 @@ type Item struct {
 	// writes it.
 	SchemeData  bson.M    `bson:"schemeData" json:"-"`
 	ParentID    *string   `bson:"parentId" json:"parentId"`
+	SourceID    *string   `bson:"sourceId" json:"sourceId"`
+	MaterialID  *string   `bson:"materialId" json:"materialId"`
+	Revision    *int      `bson:"revision" json:"revision"`
 	Name        string    `bson:"name" json:"name"`
 	Description string    `bson:"description" json:"description"`
 	Status      string    `bson:"status" json:"status"`
@@ -99,6 +103,25 @@ type Item struct {
 	Version     int64     `bson:"version" json:"version"`
 	CreatedAt   time.Time `bson:"createdAt" json:"createdAt"`
 	UpdatedAt   time.Time `bson:"updatedAt" json:"updatedAt"`
+}
+
+// Material statuses.
+const (
+	MaterialActive  = "active"
+	MaterialRetired = "retired"
+)
+
+// Material is a machining material option, one list for the whole site.
+// NameLower is the unique key; Name keeps the case it was entered with.
+type Material struct {
+	ID        string    `bson:"_id" json:"id"`
+	Name      string    `bson:"name" json:"name"`
+	NameLower string    `bson:"nameLower" json:"-"`
+	Status    string    `bson:"status" json:"status"`
+	SortOrder int       `bson:"sortOrder" json:"sortOrder"`
+	Version   int64     `bson:"version" json:"version"`
+	CreatedAt time.Time `bson:"createdAt" json:"createdAt"`
+	UpdatedAt time.Time `bson:"updatedAt" json:"updatedAt"`
 }
 
 // Binding grants a subject a role on an org or project.

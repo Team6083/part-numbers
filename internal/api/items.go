@@ -79,6 +79,9 @@ func (a *App) listItems(w http.ResponseWriter, r *http.Request) error {
 	if err := cur.All(r.Context(), &items); err != nil {
 		return err
 	}
+	if b.materials, err = a.itemMaterialNames(r.Context(), items...); err != nil {
+		return err
+	}
 	nodes := make([]numbering.Node, len(items))
 	for i := range items {
 		nodes[i] = node(&items[i])
@@ -132,6 +135,15 @@ type itemCreate struct {
 	ParentID    *string `json:"parentId"`
 	Name        string  `json:"name"`
 	Description string  `json:"description"`
+	// The fields below are spelled out, not embedded, so that decode errors
+	// name them as "sourceId" and not "refsIn.sourceId".
+	SourceID   nullable[string] `json:"sourceId"`
+	MaterialID nullable[string] `json:"materialId"`
+	Revision   nullable[int]    `json:"revision"`
+}
+
+func (in *itemCreate) refs() refsIn {
+	return refsIn{SourceID: in.SourceID, MaterialID: in.MaterialID, Revision: in.Revision}
 }
 
 func (a *App) createItem(w http.ResponseWriter, r *http.Request) error {
@@ -145,7 +157,7 @@ func (a *App) createItem(w http.ResponseWriter, r *http.Request) error {
 	}
 	var fe httpx.FieldErrors
 	if !scheme.ItemType(in.Type).Valid() {
-		fe.Add(&httpx.FieldError{Field: "type", Code: httpx.FieldInvalid, Message: "Must be assembly or part."})
+		fe.Add(&httpx.FieldError{Field: "type", Code: httpx.FieldInvalid, Message: "Must be assembly, part or multibody."})
 	}
 	if in.ParentID == nil || *in.ParentID == "" {
 		fe.Add(&httpx.FieldError{Field: "parentId", Code: httpx.FieldRequired, Message: "Field is required."})
@@ -184,6 +196,13 @@ func (a *App) createItem(w http.ResponseWriter, r *http.Request) error {
 		if parent.Status != store.StatusActive {
 			return errInvalidParent("The parent assembly is obsolete.")
 		}
+		fe, err := a.checkRefs(ctx, refsTarget{Type: in.Type, ProjectID: proj.ID, ParentID: parent.ID}, in.refs())
+		if err != nil {
+			return err
+		}
+		if aerr := fe.Err(); aerr != nil {
+			return aerr
+		}
 		res, err := sch.Allocate(scheme.AllocateInput{
 			State: proj.SchemeState, Parent: schemeItem(&parent), Type: scheme.ItemType(in.Type),
 		})
@@ -205,7 +224,8 @@ func (a *App) createItem(w http.ResponseWriter, r *http.Request) error {
 		}
 		item = store.Item{
 			ID: store.NewID(), ProjectID: proj.ID, Type: in.Type, Code: res.Code, SchemeData: res.Data,
-			ParentID: &parent.ID, Name: in.Name, Description: in.Description, Status: store.StatusActive,
+			ParentID: &parent.ID, SourceID: in.SourceID.Value, MaterialID: in.MaterialID.Value, Revision: in.Revision.Value,
+			Name: in.Name, Description: in.Description, Status: store.StatusActive,
 			CreatedBy: actorOf(p), Version: 1, CreatedAt: t, UpdatedAt: t,
 		}
 		if _, err := a.Store.Items().InsertOne(ctx, &item); err != nil {
@@ -237,6 +257,14 @@ type itemUpdate struct {
 	Name        *string `json:"name"`
 	Description *string `json:"description"`
 	ParentID    *string `json:"parentId"`
+	// Spelled out, not embedded; see itemCreate.
+	SourceID   nullable[string] `json:"sourceId"`
+	MaterialID nullable[string] `json:"materialId"`
+	Revision   nullable[int]    `json:"revision"`
+}
+
+func (in *itemUpdate) refs() refsIn {
+	return refsIn{SourceID: in.SourceID, MaterialID: in.MaterialID, Revision: in.Revision}
 }
 
 func (a *App) updateItem(w http.ResponseWriter, r *http.Request) error {
@@ -267,15 +295,24 @@ func (a *App) updateItem(w http.ResponseWriter, r *http.Request) error {
 	p, ctx := acc.Principal, r.Context()
 
 	if in.ParentID == nil {
-		// Name and description only: not a tree change, no lock, no
-		// transaction; a conditional update on the item version decides.
+		// No parentId: not a tree change, no lock, no transaction; a
+		// conditional update on the item version decides.
+		fe, err := a.checkRefs(ctx, refsTarget{Type: it.Type, ProjectID: it.ProjectID, ParentID: parentOf(it), Current: it}, in.refs())
+		if err != nil {
+			return err
+		}
+		if aerr := fe.Err(); aerr != nil {
+			return aerr
+		}
 		set := bson.M{}
+		cur := *it
 		if in.Name != nil && *in.Name != it.Name {
 			set["name"], it.Name = *in.Name, *in.Name
 		}
 		if in.Description != nil && *in.Description != it.Description {
 			set["description"], it.Description = *in.Description, *in.Description
 		}
+		applyRefs(in.refs(), &cur, set, it)
 		if len(set) > 0 {
 			t := now()
 			set["updatedAt"] = t
@@ -321,6 +358,14 @@ func (a *App) updateItem(w http.ResponseWriter, r *http.Request) error {
 			}
 			set["parentId"], out.ParentID = *in.ParentID, in.ParentID
 		}
+		fe, err := a.checkRefs(ctx, refsTarget{Type: cur.Type, ProjectID: cur.ProjectID, ParentID: *in.ParentID, Current: &cur}, in.refs())
+		if err != nil {
+			return err
+		}
+		if aerr := fe.Err(); aerr != nil {
+			return aerr
+		}
+		applyRefs(in.refs(), &cur, set, &out)
 		if len(set) == 0 {
 			return nil
 		}
@@ -344,6 +389,14 @@ func (a *App) updateItem(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	return a.writeItem(w, ctx, http.StatusOK, p, acc.Org, acc.Project, &out)
+}
+
+// parentOf is the parent id of it, or "" for the top assembly.
+func parentOf(it *store.Item) string {
+	if it.ParentID == nil {
+		return ""
+	}
+	return *it.ParentID
 }
 
 func (a *App) bumpTreeVersion(ctx context.Context, projectID string) error {

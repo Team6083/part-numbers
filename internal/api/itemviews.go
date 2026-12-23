@@ -24,6 +24,9 @@ type itemView struct {
 	PartNumber  string         `json:"partNumber"`
 	SchemeData  map[string]any `json:"schemeData"`
 	ParentID    *string        `json:"parentId"`
+	SourceID    *string        `json:"sourceId"`
+	Material    *materialRef   `json:"material"`
+	Revision    *int           `json:"revision"`
 	Name        string         `json:"name"`
 	Description string         `json:"description"`
 	Status      string         `json:"status"`
@@ -32,6 +35,12 @@ type itemView struct {
 	CreatedAt   time.Time      `json:"createdAt"`
 	UpdatedAt   time.Time      `json:"updatedAt"`
 	Version     int64          `json:"version"`
+}
+
+// materialRef is the material of an item as shown on the item.
+type materialRef struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
 }
 
 type itemLookupView struct {
@@ -47,6 +56,8 @@ type itemBuilder struct {
 	prefix    string
 	schName   string
 	anonymous bool
+	// materials maps material ids to names; see App.itemMaterialNames.
+	materials map[string]string
 }
 
 func (a *App) newItemBuilder(p *auth.Principal, org *store.Org, proj *store.Project) (*itemBuilder, error) {
@@ -66,8 +77,14 @@ func (b *itemBuilder) view(it *store.Item, folder string) itemView {
 	v := itemView{
 		ID: it.ID, ProjectKey: b.projKey, Scheme: b.schName, Type: it.Type, Code: it.Code,
 		PartNumber: numbering.FullNumber(b.prefix, it.Code), SchemeData: data, ParentID: it.ParentID,
+		SourceID: it.SourceID, Revision: it.Revision,
 		Name: it.Name, Description: it.Description, Status: it.Status, FolderPath: folder,
 		CreatedAt: it.CreatedAt.UTC(), UpdatedAt: it.UpdatedAt.UTC(), Version: it.Version,
+	}
+	if it.MaterialID != nil {
+		if name, ok := b.materials[*it.MaterialID]; ok {
+			v.Material = &materialRef{ID: *it.MaterialID, Name: name}
+		}
 	}
 	if !b.anonymous {
 		cb := it.CreatedBy
@@ -112,6 +129,9 @@ func (a *App) folderPath(ctx context.Context, proj *store.Project, it *store.Ite
 func (a *App) singleView(ctx context.Context, p *auth.Principal, org *store.Org, proj *store.Project, it *store.Item) (itemView, error) {
 	b, err := a.newItemBuilder(p, org, proj)
 	if err != nil {
+		return itemView{}, err
+	}
+	if b.materials, err = a.itemMaterialNames(ctx, *it); err != nil {
 		return itemView{}, err
 	}
 	folder, err := a.folderPath(ctx, proj, it)

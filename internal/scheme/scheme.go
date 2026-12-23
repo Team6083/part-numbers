@@ -17,12 +17,13 @@ import (
 type ItemType string
 
 const (
-	Assembly ItemType = "assembly"
-	Part     ItemType = "part"
+	Assembly  ItemType = "assembly"
+	Part      ItemType = "part"
+	Multibody ItemType = "multibody"
 )
 
 // Valid reports whether t is a known item type.
-func (t ItemType) Valid() bool { return t == Assembly || t == Part }
+func (t ItemType) Valid() bool { return t == Assembly || t == Part || t == Multibody }
 
 // Data is scheme-owned state or per-item data. It is assignable from and to
 // bson.M, so callers can pass store model fields directly. Schemes never

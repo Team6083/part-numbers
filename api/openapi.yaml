@@ -12,7 +12,7 @@ info:
     * Every endpoint lives under `/api/v1`. JSON fields and query parameters are
       camelCase; enum values are lower snake_case; times are RFC 3339 UTC.
     * Errors use the envelope `{"error": {"code", "message", "details"}}`.
-    * Organizations, projects, items and bindings are versioned resources. Single
+    * Organizations, projects, items, bindings and materials are versioned resources. Single
       reads, creates and updates return a strong `ETag` (for example `"3"`); every
       `PATCH`, `DELETE` and state-changing `POST` (`/obsolete`, `/restore`,
       `/prefix`) must send `If-Match`. A missing header or `*` returns 428
@@ -46,6 +46,8 @@ tags:
     description: Role bindings on organizations and projects.
   - name: Users
     description: Users who have signed in, for personal bindings.
+  - name: Materials
+    description: The site-wide list of machining materials.
 security:
   - bearerAuth: []
 paths:
@@ -364,7 +366,7 @@ paths:
       tags: [Items]
       operationId: createItem
       summary: Allocate a part number (numbering:edit)
-      description: The server picks the next number. `parentId` must be an active assembly of the same project.
+      description: The server picks the next number. `parentId` must be an active assembly of the same project. `sourceId`, `materialId` and `revision` follow the rules of `PATCH /items/{itemId}`.
       requestBody:
         required: true
         content:
@@ -457,8 +459,12 @@ paths:
     patch:
       tags: [Items]
       operationId: updateItem
-      summary: Rename, edit the description, or move an assembly (numbering:edit)
+      summary: Edit an item (numbering:edit)
       description: |
+        Changes `name`, `description`, `sourceId`, `materialId` and `revision`, and
+        moves assemblies with `parentId`. A violation of the `sourceId`, `materialId`
+        or `revision` rules is 400 `invalid_request` with a field error on that field.
+        Those fields are not tree changes.
         `parentId` moves an active assembly under a new active parent (not itself or
         a descendant). Whether an item may change parent is decided by the numbering
         scheme; the `xxyy` scheme does not allow parts to move (400). The top-level
@@ -770,6 +776,91 @@ paths:
         "428": {$ref: "#/components/responses/PreconditionRequired"}
         "500": {$ref: "#/components/responses/InternalError"}
         "503": {$ref: "#/components/responses/ServiceUnavailable"}
+  /materials:
+    get:
+      tags: [Materials]
+      operationId: listMaterials
+      summary: List materials (any signed-in user)
+      description: Sorted by `sortOrder`, then name, then id. Not paginated.
+      parameters:
+        - name: status
+          in: query
+          required: false
+          description: Only materials with this status.
+          schema: {$ref: "#/components/schemas/MaterialStatus"}
+      responses:
+        "200":
+          description: The materials.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/MaterialList"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/MissingRole"}
+        "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "500": {$ref: "#/components/responses/InternalError"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
+    post:
+      tags: [Materials]
+      operationId: createMaterial
+      summary: Add a material (server admin)
+      description: New materials are `active`. `sortOrder` defaults to 0.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/MaterialCreate"}
+      responses:
+        "201":
+          description: Created.
+          headers:
+            ETag: {$ref: "#/components/headers/ETag"}
+            Location: {$ref: "#/components/headers/Location"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Material"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "409": {$ref: "#/components/responses/MaterialExists"}
+        "413": {$ref: "#/components/responses/PayloadTooLarge"}
+        "500": {$ref: "#/components/responses/InternalError"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
+  /materials/{materialId}:
+    parameters:
+      - {$ref: "#/components/parameters/MaterialId"}
+    patch:
+      tags: [Materials]
+      operationId: updateMaterial
+      summary: Rename, retire or reorder a material (server admin)
+      description: Materials cannot be deleted, only retired. A retired material cannot be chosen for an item, but items that already have it keep it.
+      parameters:
+        - {$ref: "#/components/parameters/IfMatch"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/MaterialUpdate"}
+      responses:
+        "200":
+          description: Updated (or unchanged).
+          headers:
+            ETag: {$ref: "#/components/headers/ETag"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Material"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "409": {$ref: "#/components/responses/MaterialExists"}
+        "412": {$ref: "#/components/responses/PreconditionFailed"}
+        "413": {$ref: "#/components/responses/PayloadTooLarge"}
+        "428": {$ref: "#/components/responses/PreconditionRequired"}
+        "500": {$ref: "#/components/responses/InternalError"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
   /users:
     get:
       tags: [Users]
@@ -845,6 +936,11 @@ components:
       in: path
       required: true
       schema: {type: string}
+    MaterialId:
+      name: materialId
+      in: path
+      required: true
+      schema: {type: string}
     IfMatch:
       name: If-Match
       in: header
@@ -886,7 +982,8 @@ components:
       enum: ["numbering:view", "numbering:edit", "numbering:admin"]
     ItemType:
       type: string
-      enum: [assembly, part]
+      description: "`multibody` is a multi-instance part, the source that parts can be generated from."
+      enum: [assembly, part, multibody]
     ItemStatus:
       type: string
       enum: [active, obsolete]
@@ -1029,7 +1126,7 @@ components:
         partNo: {type: integer, minimum: 0, maximum: 99}
     Item:
       type: object
-      required: [id, projectKey, scheme, type, code, partNumber, schemeData, parentId, name, description, status, folderPath, createdAt, updatedAt, version]
+      required: [id, projectKey, scheme, type, code, partNumber, schemeData, parentId, sourceId, material, revision, name, description, status, folderPath, createdAt, updatedAt, version]
       properties:
         id: {type: string}
         projectKey: {type: string, description: "`<org>/<proj>`.", examples: ["6083/23"]}
@@ -1041,6 +1138,19 @@ components:
         parentId:
           type: [string, "null"]
           description: Parent assembly; null only for the top-level assembly.
+        sourceId:
+          type: [string, "null"]
+          description: Parts only. The multibody part under the same parent this part was made from.
+        material:
+          oneOf:
+            - $ref: "#/components/schemas/MaterialRef"
+            - type: "null"
+          description: Machining material; always null on assemblies. May be a retired material.
+        revision:
+          type: [integer, "null"]
+          minimum: 1
+          maximum: 99
+          description: Parts only. Revision of the exported file (`_R01` to `_R99`), set by hand.
         name: {type: string, minLength: 1, maxLength: 100}
         description: {type: string, maxLength: 2000}
         status: {$ref: "#/components/schemas/ItemStatus"}
@@ -1054,6 +1164,12 @@ components:
         createdAt: {type: string, format: date-time}
         updatedAt: {type: string, format: date-time}
         version: {type: integer, readOnly: true}
+    MaterialRef:
+      type: object
+      required: [id, name]
+      properties:
+        id: {type: string}
+        name: {type: string}
     ItemLookup:
       allOf:
         - $ref: "#/components/schemas/Item"
@@ -1079,6 +1195,20 @@ components:
         parentId: {type: string, description: An active assembly of the same project.}
         name: {type: string, minLength: 1, maxLength: 100}
         description: {type: string, maxLength: 2000}
+        sourceId: {$ref: "#/components/schemas/ItemSourceId"}
+        materialId: {$ref: "#/components/schemas/ItemMaterialId"}
+        revision: {$ref: "#/components/schemas/ItemRevision"}
+    ItemSourceId:
+      type: [string, "null"]
+      description: "Parts only: a multibody part under the same parent, which may be obsolete. `null` clears."
+    ItemMaterialId:
+      type: [string, "null"]
+      description: "Parts and multibody parts only: an active material. `null` clears. Sending the material the item already has is accepted even if it has been retired since."
+    ItemRevision:
+      type: [integer, "null"]
+      minimum: 1
+      maximum: 99
+      description: "Parts only. May go up or down. `null` clears."
     ItemUpdate:
       type: object
       additionalProperties: false
@@ -1086,6 +1216,44 @@ components:
         name: {type: string, minLength: 1, maxLength: 100}
         description: {type: string, maxLength: 2000}
         parentId: {type: string, description: "New parent assembly (assemblies only, scheme permitting)."}
+        sourceId: {$ref: "#/components/schemas/ItemSourceId"}
+        materialId: {$ref: "#/components/schemas/ItemMaterialId"}
+        revision: {$ref: "#/components/schemas/ItemRevision"}
+    MaterialStatus:
+      type: string
+      enum: [active, retired]
+    Material:
+      type: object
+      required: [id, name, status, sortOrder, version, createdAt, updatedAt]
+      properties:
+        id: {type: string}
+        name: {$ref: "#/components/schemas/Name"}
+        status: {$ref: "#/components/schemas/MaterialStatus"}
+        sortOrder: {type: integer, description: Menu order; smaller first.}
+        version: {type: integer, readOnly: true, description: Resource version; the `ETag` is this number in quotes.}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
+    MaterialList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/Material"}
+    MaterialCreate:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: {$ref: "#/components/schemas/Name"}
+        sortOrder: {type: integer, default: 0}
+    MaterialUpdate:
+      type: object
+      additionalProperties: false
+      properties:
+        name: {$ref: "#/components/schemas/Name"}
+        status: {$ref: "#/components/schemas/MaterialStatus"}
+        sortOrder: {type: integer}
     BindingSubjectType:
       type: string
       enum: [group, realm_role, client_role, user]
@@ -1166,7 +1334,7 @@ components:
             `if_match_required`, `internal_error`, `upstream_unavailable`.
             Business: `numbers_exhausted`, `invalid_parent`, `has_active_children`,
             `parent_obsolete`, `top_assembly_immutable`, `prefix_taken`, `key_taken`,
-            `binding_exists`.
+            `binding_exists`, `material_exists`.
         message: {type: string, description: English fallback text; never contains internal details.}
         details:
           type: object
@@ -1205,7 +1373,17 @@ components:
     BindingExistsExample:
       summary: A binding for this subject already exists in the scope.
       value: {error: {code: binding_exists, message: A binding for this subject already exists; use PATCH to change the role.}}
+    MaterialExistsExample:
+      summary: A material with this name already exists.
+      value: {error: {code: material_exists, message: A material with this name already exists.}}
   responses:
+    MaterialExists:
+      description: "Business conflict, `material_exists`: another material has this name, ignoring case."
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ErrorResponse"}
+          examples:
+            material_exists: {$ref: "#/components/examples/MaterialExistsExample"}
     BadRequest:
       description: |
         `invalid_request`: validation failed. Field errors are in `details.fields`;

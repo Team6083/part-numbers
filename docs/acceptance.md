@@ -20,6 +20,20 @@ Run: `go test -race -count=1 ./...` (needs Docker; MongoDB is started with testc
 | 50 concurrent part creations all succeed with distinct numbers | `TestItemCreateConcurrent` (`items_test.go`) |
 | `6083-23-P-0401` splits correctly; the default prefix of two 16-character keys (33 characters) can be created | `TestSplitPartNumber` (`internal/numbering/numbering_test.go`), `TestMaximumLengthKeysFormValidPrefix` (`projects_test.go`), `TestLongKeyProjectEndToEnd` (`partnumbers_test.go`) |
 
+## Multibody parts, materials and revisions
+
+| Acceptance item | Tests (file) |
+| --- | --- |
+| Under 0400, creating a part, a multibody part and a part gives `P-0401`, `M-0402`, `P-0403`; a multibody part directly under 0000 is `M-0001` | `TestMultibodyNumbering` (`internal/api/multibody_test.go`); pure function: `TestXXYYMultibodyAllocation` (`internal/scheme/xxyy_test.go`) |
+| A multibody part found by its full number; a wrong type letter returns 404; `M` is accepted in any case | `TestMultibodyNumbering`, `TestXXYYParse` (`xxyy_test.go`) |
+| Multibody parts cannot change parent in `xxyy`, share the folder of their parent, and keep an assembly from being obsoleted while active | `TestMultibodyNumbering`, `TestXXYYReparentAndPublicData` (`xxyy_test.go`) |
+| The test-only serial scheme still runs the whole flow, including multibody parts | `TestSerialSchemeEndToEnd` (`internal/api/partnumbers_test.go`), `TestMultibodyWithSerialScheme` (`multibody_test.go`), `TestSerialThroughInterface` (`xxyy_test.go`) |
+| `sourceId` pointing at a multibody part under another assembly, at a part, or set on an assembly or multibody part returns 400; an obsolete source is accepted; `null` clears | `TestItemSourceRules` (`multibody_test.go`) |
+| `materialId` pointing at a retired material returns 400; after retiring a material, items that already have it are unaffected | `TestItemMaterialRules` (`multibody_test.go`) |
+| `revision` on an assembly or multibody part, or outside 1–99, returns 400 | `TestItemRevisionRules` (`multibody_test.go`) |
+| The new fields need `numbering:edit` and are not tree changes; the item list carries them with the material resolved | `TestItemRefsPermissionsAndVersions` (`multibody_test.go`) |
+| A caller who is not a server admin gets 403 when adding or changing a material; a name that differs only in case returns 409 `material_exists`; `If-Match` is required and checked | `TestMaterialLifecycle` (`internal/api/materials_test.go`) |
+
 ## Updates and folder paths
 
 | Acceptance item | Tests (file) |

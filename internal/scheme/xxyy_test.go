@@ -64,6 +64,47 @@ func TestXXYYAllocationSequence(t *testing.T) {
 	}
 }
 
+// Parts and multibody parts share the parent's sequence: under 0400, P, M, P
+// give 0401, 0402, 0403.
+func TestXXYYMultibodyAllocation(t *testing.T) {
+	s, _ := scheme.Default().Get("xxyy")
+	init, _ := s.Init()
+	top := scheme.Item{Type: scheme.Assembly, Code: init.TopCode, Data: init.TopData}
+	state := init.State
+	var asm scheme.Item
+	for i := 0; i < 4; i++ { // assemblies 01..04
+		a := alloc(t, s, state, top, scheme.Assembly)
+		state = a.State
+		asm = scheme.Item{Type: scheme.Assembly, Code: a.Code, Data: a.Data}
+	}
+	if asm.Code != "A-0400" {
+		t.Fatalf("asm %s", asm.Code)
+	}
+	var codes []string
+	for _, typ := range []scheme.ItemType{scheme.Part, scheme.Multibody, scheme.Part} {
+		r := alloc(t, s, state, asm, typ)
+		codes = append(codes, r.Code)
+		asm.Data = r.ParentData
+		if pub := s.PublicData(r.Data); pub["assemblyNo"] != int64(4) {
+			t.Fatalf("%v", pub)
+		}
+	}
+	if !reflect.DeepEqual(codes, []string{"P-0401", "M-0402", "P-0403"}) {
+		t.Fatalf("%v", codes)
+	}
+
+	// Directly under the top assembly it behaves like a part.
+	if m := alloc(t, s, state, top, scheme.Multibody); m.Code != "M-0001" {
+		t.Fatalf("%s", m.Code)
+	}
+
+	// A shared sequence also shares exhaustion.
+	asm.Data = scheme.Data{"assemblyNo": int64(4), "nextPartNo": int64(100)}
+	if _, err := s.Allocate(scheme.AllocateInput{State: state, Parent: asm, Type: scheme.Multibody}); !errors.Is(err, scheme.ErrExhausted) {
+		t.Fatal(err)
+	}
+}
+
 func TestXXYYAllocateDoesNotMutateInputs(t *testing.T) {
 	s, _ := scheme.Default().Get("xxyy")
 	state := scheme.Data{"nextAssemblyNo": int64(5)}
@@ -148,6 +189,8 @@ func TestXXYYParse(t *testing.T) {
 		{"P-0401", true, scheme.Part, "P-0401"},
 		{"p-0401", true, scheme.Part, "P-0401"},
 		{"a-0000", true, scheme.Assembly, "A-0000"},
+		{"M-0402", true, scheme.Multibody, "M-0402"},
+		{"m-0402", true, scheme.Multibody, "M-0402"},
 		{"A-040", false, "", ""},
 		{"A-04001", false, "", ""},
 		{"X-0401", false, "", ""},
@@ -165,7 +208,8 @@ func TestXXYYParse(t *testing.T) {
 
 func TestXXYYReparentAndPublicData(t *testing.T) {
 	s, _ := scheme.Default().Get("xxyy")
-	if !s.CanReparent(scheme.Item{Type: scheme.Assembly}) || s.CanReparent(scheme.Item{Type: scheme.Part}) {
+	if !s.CanReparent(scheme.Item{Type: scheme.Assembly}) || s.CanReparent(scheme.Item{Type: scheme.Part}) ||
+		s.CanReparent(scheme.Item{Type: scheme.Multibody}) {
 		t.Fatal("reparent rules")
 	}
 	got := s.PublicData(scheme.Data{"assemblyNo": int32(4), "partNo": float64(0), "nextPartNo": 3})
@@ -247,8 +291,11 @@ func TestSerialThroughInterface(t *testing.T) {
 	if init.TopCode != "000000" || a.Code != "000001" || p.Code != "000002" {
 		t.Fatalf("%s %s %s", init.TopCode, a.Code, p.Code)
 	}
-	if !s.CanReparent(scheme.Item{Type: scheme.Part}) {
+	if !s.CanReparent(scheme.Item{Type: scheme.Part}) || !s.CanReparent(scheme.Item{Type: scheme.Multibody}) {
 		t.Fatal("parts can reparent")
+	}
+	if mb := alloc(t, s, p.State, top, scheme.Multibody); mb.Code != "000003" {
+		t.Fatalf("multibody %s", mb.Code)
 	}
 	res, ok := s.Parse("000123")
 	if !ok || res.TypeKnown || res.Code != "000123" {

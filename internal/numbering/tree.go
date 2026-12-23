@@ -26,7 +26,7 @@ var ErrBrokenTree = errors.New("numbering: broken item tree")
 // id; prefix is the project's current prefix.
 func FolderPath(item Node, prefix string, get func(id string) (Node, bool)) (string, error) {
 	cur := item
-	if item.Type == scheme.Part {
+	if item.Type != scheme.Assembly {
 		if item.ParentID == nil {
 			return "", nil
 		}

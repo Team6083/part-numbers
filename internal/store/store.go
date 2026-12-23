@@ -25,6 +25,7 @@ const (
 	CollItems         = "items"
 	CollBindings      = "bindings"
 	CollUsers         = "users"
+	CollMaterials     = "materials"
 )
 
 // Store is a handle on one MongoDB database.
@@ -58,6 +59,7 @@ func (s *Store) PrefixAliases() *mongo.Collection { return s.db.Collection(CollP
 func (s *Store) Items() *mongo.Collection         { return s.db.Collection(CollItems) }
 func (s *Store) Bindings() *mongo.Collection      { return s.db.Collection(CollBindings) }
 func (s *Store) Users() *mongo.Collection         { return s.db.Collection(CollUsers) }
+func (s *Store) Materials() *mongo.Collection     { return s.db.Collection(CollMaterials) }
 
 // Ping checks that the primary is reachable.
 func (s *Store) Ping(ctx context.Context) error {

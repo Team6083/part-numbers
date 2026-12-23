@@ -21,9 +21,10 @@ const (
 
 const xxyyMax = 99
 
-var xxyyRe = regexp.MustCompile(`^([AaPp])-([0-9]{4})$`)
+var xxyyRe = regexp.MustCompile(`^([AaPpMm])-([0-9]{4})$`)
 
-// XXYY implements the xxyy scheme: code "<T>-<XX><YY>", e.g. "P-0401".
+// XXYY implements the xxyy scheme: code "<T>-<XX><YY>", e.g. "P-0401" or
+// "M-0402". Parts and multibody parts share one sequence per assembly.
 type XXYY struct{}
 
 func (XXYY) Name() string { return XXYYName }
@@ -59,7 +60,7 @@ func (XXYY) Allocate(in AllocateInput) (AllocateResult, error) {
 			State:      state,
 			ParentData: cloneData(in.Parent.Data),
 		}, nil
-	case Part:
+	case Part, Multibody:
 		xx, err := getInt(in.Parent.Data, keyAssemblyNo)
 		if err != nil {
 			return AllocateResult{}, err
@@ -74,7 +75,7 @@ func (XXYY) Allocate(in AllocateInput) (AllocateResult, error) {
 		pd := cloneData(in.Parent.Data)
 		pd[keyNextPartNo] = next + 1
 		return AllocateResult{
-			Code:       xxyyCode(Part, xx, next),
+			Code:       xxyyCode(in.Type, xx, next),
 			Data:       Data{keyAssemblyNo: xx, keyPartNo: next},
 			State:      cloneData(in.State),
 			ParentData: pd,
@@ -90,13 +91,17 @@ func (XXYY) Parse(s string) (ParseResult, bool) {
 	}
 	t := strings.ToUpper(m[1])
 	typ := Part
-	if t == "A" {
+	switch t {
+	case "A":
 		typ = Assembly
+	case "M":
+		typ = Multibody
 	}
 	return ParseResult{Type: typ, TypeKnown: true, Code: t + "-" + m[2]}, true
 }
 
-// CanReparent: assemblies can move, parts cannot (XX fixes the assembly).
+// CanReparent: assemblies can move; parts and multibody parts cannot (XX fixes
+// the assembly).
 func (XXYY) CanReparent(it Item) bool { return it.Type == Assembly }
 
 // PublicData returns {assemblyNo, partNo} without counters.
@@ -112,8 +117,11 @@ func (XXYY) PublicData(d Data) Data {
 
 func xxyyCode(t ItemType, xx, yy int64) string {
 	letter := "P"
-	if t == Assembly {
+	switch t {
+	case Assembly:
 		letter = "A"
+	case Multibody:
+		letter = "M"
 	}
 	return fmt.Sprintf("%s-%02d%02d", letter, xx, yy)
 }

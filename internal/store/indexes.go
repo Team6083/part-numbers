@@ -35,6 +35,9 @@ func (s *Store) EnsureIndexes(ctx context.Context) error {
 				Options: options.Index().SetUnique(true).SetName("scope_subject_unique")},
 			{Keys: bson.D{{Key: "subjectType", Value: 1}, {Key: "subject", Value: 1}}, Options: options.Index().SetName("subject")},
 		}},
+		{s.Materials(), []mongo.IndexModel{
+			{Keys: bson.D{{Key: "nameLower", Value: 1}}, Options: options.Index().SetUnique(true).SetName("nameLower_unique")},
+		}},
 		// users use _id = sub, which MongoDB indexes already.
 	}
 	for _, sp := range specs {

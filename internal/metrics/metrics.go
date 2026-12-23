@@ -42,8 +42,9 @@ func New() *Metrics {
 		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
 		m.HTTPRequests, m.HTTPDuration, m.ItemsCreated,
 	)
-	// Make both type series visible from the start.
+	// Make every type series visible from the start.
 	m.ItemsCreated.WithLabelValues("assembly")
 	m.ItemsCreated.WithLabelValues("part")
+	m.ItemsCreated.WithLabelValues("multibody")
 	return m
 }
