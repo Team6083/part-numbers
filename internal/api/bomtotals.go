@@ -1,11 +1,13 @@
 package api
 
 import (
+	"context"
 	"net/http"
 	"slices"
 	"strings"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
 
 	"github.com/team6083/part-numbers/internal/authz"
 	"github.com/team6083/part-numbers/internal/bom"
@@ -20,103 +22,74 @@ func init() {
 	})
 }
 
-type totalsItemView struct {
-	ItemID      string       `json:"itemId"`
-	Code        string       `json:"code"`
-	PartNumber  string       `json:"partNumber"`
-	Name        string       `json:"name"`
-	Type        string       `json:"type"`
-	Total       int64        `json:"total"`
-	Spares      int64        `json:"spares"`
-	Required    int64        `json:"required"`
-	SpareSource string       `json:"spareSource"`
-	Material    *materialRef `json:"material"`
-	Revision    *int         `json:"revision"`
-}
-
-type totalsPurchasedView struct {
-	Kind        string `json:"kind"`
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Brand       string `json:"brand"`
-	Model       string `json:"model"`
-	Total       int64  `json:"total"`
-	Spares      int64  `json:"spares"`
-	Required    int64  `json:"required"`
-	SpareSource string `json:"spareSource"`
-	// Status and CategoryID are set for cached partbook parts only.
-	Status     string `json:"status,omitempty"`
-	CategoryID string `json:"categoryId,omitempty"`
-}
-
-type totalsView struct {
-	Version   int64                 `json:"version"`
-	Items     []totalsItemView      `json:"items"`
-	Purchased []totalsPurchasedView `json:"purchased"`
-}
-
-// findAll reads every document of the project from coll into a slice.
-func findAll[T any](a *App, r *http.Request, coll string, filter bson.M) ([]T, error) {
-	cur, err := a.Store.DB().Collection(coll).Find(r.Context(), filter)
+// findAll reads every matching document of coll into a slice.
+func findAll[T any](ctx context.Context, a *App, coll string, filter bson.M) ([]T, error) {
+	cur, err := a.Store.DB().Collection(coll).Find(ctx, filter, options.Find().SetSort(bson.D{{Key: "_id", Value: 1}}))
 	if err != nil {
 		return nil, err
 	}
 	var out []T
-	return out, cur.All(r.Context(), &out)
+	return out, cur.All(ctx, &out)
 }
 
-// getTotals answers GET .../totals with a fixed number of queries: the
-// draft, the items, the lines, the overrides, the rules, the custom parts and
-// the materials, and the cached partbook parts. It never calls partbook.
-func (a *App) getTotals(w http.ResponseWriter, r *http.Request) error {
-	acc, err := a.ProjectAccess(r, authz.BOMView, true)
-	if err != nil {
-		return err
-	}
-	ctx := r.Context()
-	proj := acc.Project
-	// The version is read first, so it is never newer than the content.
-	var d store.BOMDraft
-	if err := a.Store.BOMDrafts().FindOne(ctx, bson.M{"projectId": proj.ID}).Decode(&d); err != nil && !isNoDocs(err) {
-		return err
-	}
-	items, err := a.projectItems(ctx, proj.ID)
-	if err != nil {
-		return err
-	}
-	lines, err := a.projectLines(ctx, proj.ID, nil)
-	if err != nil {
-		return err
-	}
-	pf := bson.M{"projectId": proj.ID}
-	overrides, err := findAll[store.BOMOverride](a, r, store.CollBOMOverrides, pf)
-	if err != nil {
-		return err
-	}
-	rules, err := findAll[store.SpareRule](a, r, store.CollSpareRules, pf)
-	if err != nil {
-		return err
-	}
-	customs, err := findAll[store.CustomPart](a, r, store.CollCustomParts, pf)
-	if err != nil {
-		return err
-	}
+// bomData is everything of one project's draft that totals are made from.
+type bomData struct {
+	items     []store.Item
+	lines     []store.BOMLine
+	overrides []store.BOMOverride
+	rules     []store.SpareRule
+	customs   []store.CustomPart
+	// cached holds the cache rows of the partbook parts that lines and
+	// overrides refer to.
+	cached map[string]*store.PartbookPart
+}
 
+// loadBOM reads the draft with a fixed number of queries. It never calls
+// partbook.
+func (a *App) loadBOM(ctx context.Context, projectID string) (*bomData, error) {
+	var d bomData
+	var err error
+	if d.items, err = a.projectItems(ctx, projectID); err != nil {
+		return nil, err
+	}
+	if d.lines, err = a.projectLines(ctx, projectID, nil); err != nil {
+		return nil, err
+	}
+	pf := bson.M{"projectId": projectID}
+	if d.overrides, err = findAll[store.BOMOverride](ctx, a, store.CollBOMOverrides, pf); err != nil {
+		return nil, err
+	}
+	if d.rules, err = findAll[store.SpareRule](ctx, a, store.CollSpareRules, pf); err != nil {
+		return nil, err
+	}
+	if d.customs, err = findAll[store.CustomPart](ctx, a, store.CollCustomParts, pf); err != nil {
+		return nil, err
+	}
 	var partbookIDs []string
-	for i := range lines {
-		if lines[i].ChildKind == store.ChildPartbook {
-			partbookIDs = append(partbookIDs, lines[i].ChildID)
+	for i := range d.lines {
+		if d.lines[i].ChildKind == store.ChildPartbook {
+			partbookIDs = append(partbookIDs, d.lines[i].ChildID)
 		}
 	}
-	cached, err := a.cachedParts(ctx, partbookIDs)
-	if err != nil {
-		return err
+	for i := range d.overrides {
+		if d.overrides[i].TargetKind == store.ChildPartbook {
+			partbookIDs = append(partbookIDs, d.overrides[i].TargetID)
+		}
 	}
+	if d.cached, err = a.cachedParts(ctx, partbookIDs); err != nil {
+		return nil, err
+	}
+	return &d, nil
+}
+
+// totals computes the totals of d as GET .../totals shows them.
+func (a *App) totals(ctx context.Context, proj *store.Project, d *bomData, version int64) (store.Totals, error) {
+	items, lines, cached := d.items, d.lines, d.cached
 	paths := make(map[string][]string, len(cached))
 	for id, c := range cached {
 		paths[id] = c.CategoryPath
 	}
-	res := bom.Calculate(bom.Input{Items: items, Lines: lines, Overrides: overrides, Rules: rules, CategoryPaths: paths})
+	res := bom.Calculate(bom.Input{Items: items, Lines: lines, Overrides: d.overrides, Rules: d.rules, CategoryPaths: paths})
 
 	// Which items to show: the top-level assemblies and every item that a
 	// line uses.
@@ -151,14 +124,14 @@ func (a *App) getTotals(w http.ResponseWriter, r *http.Request) error {
 	matIDs = slices.Compact(matIDs)
 	names, err := a.materialNames(ctx, matIDs)
 	if err != nil {
-		return err
+		return store.Totals{}, err
 	}
 	slices.SortFunc(shown, func(x, y *store.Item) int { return strings.Compare(x.Code, y.Code) })
 
-	out := totalsView{Version: d.Version, Items: make([]totalsItemView, 0, len(shown)), Purchased: []totalsPurchasedView{}}
+	out := store.Totals{Version: version, Items: make([]store.TotalsItem, 0, len(shown)), Purchased: []store.TotalsPurchased{}}
 	for _, it := range shown {
 		am := res.Items[it.ID]
-		v := totalsItemView{
+		v := store.TotalsItem{
 			ItemID: it.ID, Code: it.Code, PartNumber: numbering.FullNumber(proj.Prefix, it.Code), Name: it.Name, Type: it.Type,
 			Total: am.Total, Spares: am.Spares, Required: am.Required, SpareSource: am.SpareSource, Revision: it.Revision,
 		}
@@ -168,13 +141,10 @@ func (a *App) getTotals(w http.ResponseWriter, r *http.Request) error {
 		out.Items = append(out.Items, v)
 	}
 
-	customByID := make(map[string]*store.CustomPart, len(customs))
-	for i := range customs {
-		customByID[customs[i].ID] = &customs[i]
-	}
+	customByID := d.customByID()
 	for k := range purchasedKeys {
 		am := res.Purchased[k]
-		v := totalsPurchasedView{Kind: k.Kind, ID: k.ID, Total: am.Total, Spares: am.Spares, Required: am.Required, SpareSource: am.SpareSource}
+		v := store.TotalsPurchased{Kind: k.Kind, ID: k.ID, Total: am.Total, Spares: am.Spares, Required: am.Required, SpareSource: am.SpareSource}
 		if c := customByID[k.ID]; c != nil && k.Kind == store.ChildCustom {
 			v.Name, v.Brand, v.Model = c.Name, c.Brand, c.Model
 		}
@@ -190,7 +160,7 @@ func (a *App) getTotals(w http.ResponseWriter, r *http.Request) error {
 		}
 		return 1
 	}
-	slices.SortFunc(out.Purchased, func(x, y totalsPurchasedView) int {
+	slices.SortFunc(out.Purchased, func(x, y store.TotalsPurchased) int {
 		if c := kindRank(x.Kind) - kindRank(y.Kind); c != 0 {
 			return c
 		}
@@ -199,6 +169,37 @@ func (a *App) getTotals(w http.ResponseWriter, r *http.Request) error {
 		}
 		return strings.Compare(x.ID, y.ID)
 	})
-	writeVersioned(w, http.StatusOK, d.Version, out)
+	return out, nil
+}
+
+func (d *bomData) customByID() map[string]*store.CustomPart {
+	m := make(map[string]*store.CustomPart, len(d.customs))
+	for i := range d.customs {
+		m[d.customs[i].ID] = &d.customs[i]
+	}
+	return m
+}
+
+// getTotals answers GET .../totals.
+func (a *App) getTotals(w http.ResponseWriter, r *http.Request) error {
+	acc, err := a.ProjectAccess(r, authz.BOMView, true)
+	if err != nil {
+		return err
+	}
+	ctx := r.Context()
+	// The version is read first, so it is never newer than the content.
+	var draft store.BOMDraft
+	if err := a.Store.BOMDrafts().FindOne(ctx, bson.M{"projectId": acc.Project.ID}).Decode(&draft); err != nil && !isNoDocs(err) {
+		return err
+	}
+	data, err := a.loadBOM(ctx, acc.Project.ID)
+	if err != nil {
+		return err
+	}
+	out, err := a.totals(ctx, acc.Project, data, draft.Version)
+	if err != nil {
+		return err
+	}
+	writeVersioned(w, http.StatusOK, draft.Version, out)
 	return nil
 }

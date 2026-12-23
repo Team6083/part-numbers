@@ -5,12 +5,13 @@ package bom
 
 import "github.com/team6083/part-numbers/internal/store"
 
-// Draft problem codes. A draft with problems is still editable; later
-// features use the same codes to block publishing.
+// Draft problem codes. A draft with problems is still editable, but cannot be
+// released.
 const (
 	ProblemEmptyBOM          = "empty_bom"
 	ProblemObsoleteReference = "obsolete_reference"
 	ProblemOutsideSubtree    = "outside_subtree"
+	ProblemMissingRevision   = "missing_revision"
 )
 
 // Problem is one kind of problem of a draft together with everything it
@@ -94,16 +95,28 @@ func LineProblems(l *store.BOMLine, items Items) []string {
 
 // DraftProblems lists the problems of a draft made of lines, one entry per
 // code, in a fixed order; a code without affected lines is not listed.
-// A draft without lines has empty_bom.
+// A draft without lines has empty_bom. missing_revision is about the parts
+// with a total above 0 and no revision.
 func DraftProblems(lines []store.BOMLine, items Items) []Problem {
 	out := []Problem{}
 	if len(lines) == 0 {
 		return append(out, Problem{Code: ProblemEmptyBOM, LineIDs: []string{}, ItemIDs: []string{}})
 	}
+	list := make([]store.Item, 0, len(items))
+	for _, it := range items {
+		list = append(list, *it)
+	}
+	totals := Calculate(Input{Items: list, Lines: lines}).Items
+	revision := newProblem(ProblemMissingRevision)
 	obsolete := newProblem(ProblemObsoleteReference)
 	outside := newProblem(ProblemOutsideSubtree)
 	for i := range lines {
 		l := &lines[i]
+		if ch := items[l.ChildID]; l.ChildKind == store.ChildItem && ch != nil && ch.Type == store.ItemTypePart &&
+			ch.Revision == nil && totals[ch.ID].Total > 0 {
+			revision.addLine(l.ID)
+			revision.addItem(ch.ID)
+		}
 		for _, c := range LineProblems(l, items) {
 			switch c {
 			case ProblemObsoleteReference:
@@ -120,7 +133,7 @@ func DraftProblems(lines []store.BOMLine, items Items) []Problem {
 			}
 		}
 	}
-	for _, p := range []*problemBuilder{obsolete, outside} {
+	for _, p := range []*problemBuilder{revision, obsolete, outside} {
 		if len(p.LineIDs) > 0 {
 			out = append(out, p.Problem)
 		}

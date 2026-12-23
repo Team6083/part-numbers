@@ -292,6 +292,7 @@ func TestBOMDraftVersion(t *testing.T) {
 
 func TestBOMReparentConflict(t *testing.T) {
 	w, tr := newBOMWorld(t)
+	w.setRevision(tr.p401, 1)
 	line, _ := w.mkLine("6083", "23", tr.a200, "item", tr.p401, 1)
 	w.mkLine("6083", "23", tr.top, "item", tr.p401, 1) // still legal after the move
 	before := w.projectDoc("6083", "23").TreeVersion
@@ -333,6 +334,7 @@ func TestBOMReparentConflict(t *testing.T) {
 
 func TestBOMObsoleteReference(t *testing.T) {
 	w, tr := newBOMWorld(t)
+	w.setRevision(tr.p401, 1)
 	line, _ := w.mkLine("6083", "23", tr.a200, "item", tr.p401, 3)
 	other, _ := w.mkLine("6083", "23", tr.a200, "item", tr.a400, 1)
 

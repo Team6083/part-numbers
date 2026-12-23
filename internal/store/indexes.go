@@ -61,6 +61,9 @@ func (s *Store) EnsureIndexes(ctx context.Context) error {
 		{s.PartbookCache(), []mongo.IndexModel{
 			{Keys: bson.D{{Key: "partbookId", Value: 1}}, Options: options.Index().SetUnique(true).SetName("partbookId_unique")},
 		}},
+		{s.BOMReleases(), []mongo.IndexModel{
+			{Keys: bson.D{{Key: "projectId", Value: 1}, {Key: "releaseNo", Value: 1}}, Options: options.Index().SetUnique(true).SetName("projectId_releaseNo_unique")},
+		}},
 		// users use _id = sub, which MongoDB indexes already.
 	}
 	for _, sp := range specs {

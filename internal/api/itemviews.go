@@ -38,10 +38,7 @@ type itemView struct {
 }
 
 // materialRef is the material of an item as shown on the item.
-type materialRef struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-}
+type materialRef = store.MaterialRef
 
 type itemLookupView struct {
 	itemView

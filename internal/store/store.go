@@ -32,6 +32,7 @@ const (
 	CollBOMOverrides  = "bomOverrides"
 	CollSpareRules    = "spareRules"
 	CollPartbookCache = "partbookCache"
+	CollBOMReleases   = "bomReleases"
 )
 
 // Store is a handle on one MongoDB database.
@@ -71,6 +72,8 @@ func (s *Store) BOMLines() *mongo.Collection      { return s.db.Collection(CollB
 func (s *Store) CustomParts() *mongo.Collection   { return s.db.Collection(CollCustomParts) }
 func (s *Store) BOMOverrides() *mongo.Collection  { return s.db.Collection(CollBOMOverrides) }
 func (s *Store) SpareRules() *mongo.Collection    { return s.db.Collection(CollSpareRules) }
+
+func (s *Store) BOMReleases() *mongo.Collection { return s.db.Collection(CollBOMReleases) }
 
 func (s *Store) PartbookCache() *mongo.Collection { return s.db.Collection(CollPartbookCache) }
 

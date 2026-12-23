@@ -167,24 +167,34 @@ func (a *App) refreshPartbook(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	updated, err := a.refetchParts(ctx, ids)
+	if err != nil {
+		return err
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"updated": updated})
+	return nil
+}
+
+// refetchParts reads the parts from partbook into the cache and returns how
+// many cache rows it wrote. It stops at the first failure to use partbook and
+// returns the error to answer with.
+func (a *App) refetchParts(ctx context.Context, ids []string) (updated int, err error) {
 	memo := partbook.NewMemo()
-	updated := 0
 	for _, id := range ids {
 		// An override may name anything with the right syntax; a part that
 		// was never cached and does not exist is skipped.
 		cached, err := a.cachePart(ctx, id, memo)
 		switch {
 		case isPartbookError(err):
-			return a.partbookError(ctx, err)
+			return updated, a.partbookError(ctx, err)
 		case err != nil && !errors.Is(err, partbook.ErrNotFound):
-			return err
+			return updated, err
 		}
 		if cached {
 			updated++
 		}
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"updated": updated})
-	return nil
+	return updated, nil
 }
 
 type partbookHitView struct {

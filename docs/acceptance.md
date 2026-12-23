@@ -79,6 +79,7 @@ Run: `go test -race -count=1 ./...` (needs Docker; MongoDB is started with testc
 | Lines carry display data of the assembly and the child (item or custom part) and their own `problems` | `TestBOMLineLifecycleAndViews`, `TestBOMObsoleteReference`, `TestBOMOutsideSubtreeProblem` |
 | 0200 uses 0401; moving 0400 from 0200 to 0300 returns 409 `bom_conflict` with the line in `details`; after deleting the line the move succeeds | `TestBOMReparentConflict` |
 | Obsoleting a used item is not blocked; the line stays and the draft reports `obsolete_reference` for it, until the item is restored | `TestBOMObsoleteReference` |
+| The draft overview reports `missing_revision` for parts with a total above 0 and no revision | `TestBOMReleaseBlocked` (`internal/api/bomreleases_test.go`) |
 | A line whose item is no longer below its assembly is reported as `outside_subtree`; a draft without lines is reported as `empty_bom` | `TestBOMOutsideSubtreeProblem`, `TestBOMDraftVersion`; pure function: `TestDraftProblems` (`internal/bom/bom_test.go`) |
 | A new project has draft version 0 with `empty_bom`; every line and custom part write adds one to the version and `ETag`, rejected writes and no-op changes do not | `TestBOMDraftVersion`, `TestBOMLineLifecycleAndViews`, `TestBOMCustomParts` |
 | Concurrent writers to one draft, on one or on several replicas, never lose a version increment | `TestBOMConcurrentDraftWrites` |
@@ -107,14 +108,32 @@ Run: `go test -race -count=1 ./...` (needs Docker; MongoDB is started with testc
 | Linking a custom part turns every draft reference into the partbook part; where the assembly already has that part the quantities (and notes) merge; the partbook override wins over the custom one; audit `custom_part_link` | `TestBOMLinkCustomPart` (`internal/api/bompartbook_test.go`) |
 | A merge beyond 9999 pieces or 500 note characters returns 400 and changes nothing | `TestBOMLinkMergeLimits` |
 | A linked custom part cannot be changed or used by a new line (409 `custom_part_linked`) | `TestBOMLinkCustomPart`, `TestBOMCustomParts` (`bom_test.go`) |
-| Releases made before a link are unchanged | Not covered: releases do not exist yet |
+| Releases made before a link are unchanged | `TestBOMReleaseIsFrozen` (`internal/api/bomreleases_test.go`) |
 | Adding a `partbook` line checks the part and fills the cache (category path, first active manufacturer part, company name); unknown parts return 400; lines and totals show the cache without calling partbook | `TestBOMPartbookLines`; `TestFetchPart` (`internal/partbook/client_test.go`) |
 | With partbook answering 500 or timing out, adding a partbook line, linking, refreshing, searching and adding a category rule return 503 or 504; reading the draft, lines and totals and adding item lines work | `TestBOMPartbookOutage`, `TestBOMPartbookTokenFailure`; `TestErrors` (`client_test.go`) |
 | A part partbook answers 404 for is kept in the cache with `status` `missing`; refresh counts it and leaves the draft version | `TestBOMPartbookRefreshAndMissing` |
-| Listing `missing` parts in release warnings | Not covered: releases do not exist yet |
+| Releasing with partbook answering 500 or timing out returns 503 or 504 and releases nothing; a draft without partbook parts releases without calling partbook | `TestBOMReleasePartbook`, `TestBOMReleasePartbookNotConfigured` (`bomreleases_test.go`) |
+| A part partbook answers 404 for at release time is marked `missing` and listed in the release's `warnings` | `TestBOMReleasePartbook` |
 | Without `PARTBOOK_BASE_URL` the service starts and partbook operations return 503; with it but without `PARTBOOK_CLIENT_ID` startup fails | `TestBOMPartbookNotConfigured`, `TestBOMPartbookLinesUnavailable` (`bom_test.go`), `TestPartbookSettings` (`internal/config/config_test.go`), `TestPartbookWithoutClientIDExitsOne` (`cmd/part-numbers/main_test.go`) |
 | The service token is requested with client credentials, cached until 30 s before expiry, shared by concurrent callers and never logged | `TestTokenIsCachedAndRefetched`, `TestConcurrentCallersShareOneTokenFetch`, `TestTokenFailureIsNotCached` (`client_test.go`), `TestBOMPartbookTokenFailure` |
 | Search needs `bom:edit` on some project (403 otherwise, 401 anonymous) and does not write the cache | `TestBOMPartbookSearch` |
+
+## BOM releases
+
+Tests are in `internal/api/bomreleases_test.go`.
+
+| Acceptance item | Tests |
+| --- | --- |
+| A part with a total above 0 and no `revision` returns 409 `release_blocked`, `problems` listing every such part; parts with total 0 are not checked | `TestBOMReleaseBlocked` |
+| A draft without lines (also one never written), an obsolete assembly or child and a line outside the subtree block the release; all problems are listed at once | `TestBOMReleaseBlocked`, `TestBOMReleaseObsoleteParent` |
+| Without `If-Match` 428; with a stale or weak draft `ETag` 412; a release increases the draft version | `TestBOMReleasePreconditionsAndValidation`, `TestBOMReleaseIsFrozen` |
+| `label` at most 100 and `note` at most 2000 characters; unknown fields and a missing body return 400 | `TestBOMReleasePreconditionsAndValidation` |
+| After renaming items and materials and changing revisions, lines, overrides, rules, custom parts and the partbook cache, a release and its totals are unchanged | `TestBOMReleaseIsFrozen` |
+| Release numbers are consecutive; of two concurrent releases with the same `ETag`, on one or two replicas, exactly one succeeds | `TestBOMReleaseIsFrozen`, `TestBOMConcurrentReleases` |
+| Custom parts not linked, inactive and missing partbook parts do not block and are listed in `warnings` | `TestBOMReleaseIsFrozen`, `TestBOMReleasePartbook` |
+| The list is newest first with cursor pages and no snapshots; an unknown or non-integer `releaseNo` is 404 | `TestBOMReleaseIsFrozen` |
+| A release writes the audit log line `bom_release` | `TestBOMReleaseIsFrozen` |
+| A viewer lists and reads releases but cannot release, nor can an editor (403); an admin releases; a `private` project is 404 to non-members; anonymous reads of a `public` project omit `releasedBy` | `TestBOMReleasePermissions` |
 
 ## Numbering schemes
 
