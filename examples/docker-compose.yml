@@ -1,13 +1,25 @@
-# Local run: a single-node MongoDB replica set plus the service.
-# Set OIDC_ISSUER and ADMIN_ROLES for your Keycloak realm before starting:
+# Local run: a single-node MongoDB replica set plus the service. MongoDB has
+# no authentication and its port is not published; the service reaches it on
+# the compose network. Open a shell with `docker compose exec mongo mongosh`.
+#
+# Set OIDC_ISSUER and ADMIN_ROLES for your Keycloak realm before starting,
+# in the environment or in examples/.env, then run from this directory:
+#   cd examples
 #   OIDC_ISSUER=https://keycloak.example.com/realms/example ADMIN_ROLES=part-numbers-admin \
-#     docker compose -f examples/docker-compose.yml up --build
+#     docker compose up --build
+#
+# Local changes go in examples/docker-compose.override.yml (git-ignored), which
+# docker compose merges in automatically when run from this directory. For
+# example, to reach MongoDB from the host at
+# mongodb://127.0.0.1:27017/?directConnection=true:
+#   services:
+#     mongo:
+#       ports:
+#         - "127.0.0.1:27017:27017"
 services:
   mongo:
     image: mongo:8
     command: ["--replSet", "rs0", "--bind_ip_all"]
-    ports:
-      - "27017:27017"
     volumes:
       - mongo-data:/data/db
     healthcheck:

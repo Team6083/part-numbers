@@ -26,10 +26,16 @@ Requirements: Go (version in `go.mod`), Docker, and a Keycloak realm (see
 Run the service and a single-node MongoDB replica set with Docker Compose:
 
 ```sh
+cd examples
 OIDC_ISSUER=https://keycloak.example.com/realms/example \
 ADMIN_ROLES=part-numbers-admin \
-  docker compose -f examples/docker-compose.yml up --build
+  docker compose up --build
 ```
+
+MongoDB is not published to the host; use `docker compose exec mongo mongosh`.
+Put local changes, such as publishing a port, in
+`examples/docker-compose.override.yml`: it is git-ignored and docker compose
+merges it in automatically.
 
 The API listens on `:8080` (`/api/v1`); `/healthz`, `/readyz` and `/metrics` are on
 `:9090`.
