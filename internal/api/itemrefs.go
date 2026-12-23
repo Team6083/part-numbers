@@ -122,6 +122,12 @@ func (a *App) checkMaterial(ctx context.Context, t refsTarget, id string) (*http
 	if c := t.Current; c != nil && c.MaterialID != nil && *c.MaterialID == id {
 		return nil, nil
 	}
+	return a.checkMaterialActive(ctx, id)
+}
+
+// checkMaterialActive reports a field error on materialId unless id is an
+// existing, active material.
+func (a *App) checkMaterialActive(ctx context.Context, id string) (*httpx.FieldError, error) {
 	var m store.Material
 	err := a.Store.Materials().FindOne(ctx, bson.M{"_id": id},
 		options.FindOne().SetProjection(bson.M{"status": 1})).Decode(&m)

@@ -843,6 +843,294 @@ paths:
         "428": {$ref: "#/components/responses/PreconditionRequired"}
         "500": {$ref: "#/components/responses/InternalError"}
         "503": {$ref: "#/components/responses/ServiceUnavailable"}
+  /projects/{org}/{proj}/bom/totals:
+    parameters:
+      - {$ref: "#/components/parameters/OrgKey"}
+      - {$ref: "#/components/parameters/ProjKey"}
+    get:
+      tags: [BOM]
+      operationId: getBomTotals
+      summary: Totals, spares and required quantities (bom:view, anonymous read)
+      description: |
+        Computed on every read, never stored. A top-level assembly has total 1; any
+        other thing has the sum, over the lines that use it, of the line quantity times
+        the total of the line's assembly. A thing that no path of lines connects to a
+        top-level assembly has total 0, and so do the things below it. Lines that use
+        obsolete items count. An item line whose child is no longer below its assembly
+        (the `outside_subtree` problem) is ignored. A total never exceeds
+        1000000000000000.
+
+        `spares` is 0 (source `none`) when the total is 0 and for assemblies. Otherwise
+        it is the override's `spares` when set (source `override`), else the spare rule
+        that applies (source `rule`): for a part, the rule of its effective material (the
+        override's material, else the item's own); for a partbook part, the rule of the
+        nearest category above it; custom parts have no rule. `required` is `total` plus
+        `spares`.
+
+        `items` lists every top-level assembly and every item that a line uses, ordered
+        by `code`. `purchased` lists every partbook part and custom part that a line
+        uses: partbook parts first, then custom parts, each by `name` and `id`. Partbook
+        display data (`name`, `brand`, `model`) is empty until partbook is integrated. The
+        `ETag` and `version` are the draft version.
+      security:
+        - bearerAuth: []
+        - {}
+      responses:
+        "200":
+          description: The totals.
+          headers:
+            ETag: {$ref: "#/components/headers/ETag"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/BomTotals"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/MissingRole"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "500": {$ref: "#/components/responses/InternalError"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
+  /projects/{org}/{proj}/bom/overrides:
+    parameters:
+      - {$ref: "#/components/parameters/OrgKey"}
+      - {$ref: "#/components/parameters/ProjKey"}
+    get:
+      tags: [BOM]
+      operationId: listBomOverrides
+      summary: List the overrides (bom:view, anonymous read)
+      description: Every override of the draft in creation order; not paginated.
+      security:
+        - bearerAuth: []
+        - {}
+      responses:
+        "200":
+          description: All overrides.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/BomOverrideList"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/MissingRole"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "500": {$ref: "#/components/responses/InternalError"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
+  /projects/{org}/{proj}/bom/overrides/{targetKind}/{targetId}:
+    parameters:
+      - {$ref: "#/components/parameters/OrgKey"}
+      - {$ref: "#/components/parameters/ProjKey"}
+      - {$ref: "#/components/parameters/TargetKind"}
+      - {$ref: "#/components/parameters/TargetId"}
+    put:
+      tags: [BOM]
+      operationId: putBomOverride
+      summary: Create or replace an override (bom:edit)
+      description: |
+        An override changes the material or the spares of one thing a BOM uses. It hangs
+        on the thing, not on a line. The body is the whole override: an absent or `null`
+        field is cleared.
+
+        Send `If-None-Match: *` to create (201; 412 `version_conflict` when the override
+        already exists) or `If-Match` with the current `ETag` to replace (200; 412 when
+        the tag is stale or the override does not exist). With neither, 428
+        `if_match_required`; with both, or an `If-None-Match` other than `*`, 400.
+
+        A replace that leaves both fields `null` deletes the override and returns 204; a
+        create with both fields `null` returns 400. A replace that changes nothing
+        returns 200 with the unchanged `ETag`. Writes increase the draft version.
+
+        * `item`: the item must be a part or an assembly of this project (400, field
+          error on `targetId`). `materialId` is only allowed on a part.
+        * `custom`: the custom part must belong to this project (400).
+        * `partbook`: `targetId` must be 24 lower case hexadecimal characters (400);
+          partbook is not asked yet.
+        * `materialId` must be an active material (400, field error on `materialId`).
+          Sending the override's current material again is accepted even if it has been
+          retired since.
+        * `spares` is 0 to 9999 and replaces the spare rules for this thing.
+
+        An unknown `targetKind` is 404.
+      parameters:
+        - {$ref: "#/components/parameters/IfMatchOptional"}
+        - {$ref: "#/components/parameters/IfNoneMatch"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/BomOverrideInput"}
+      responses:
+        "200":
+          description: Replaced (or unchanged).
+          headers:
+            ETag: {$ref: "#/components/headers/ETag"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/BomOverride"}
+        "201":
+          description: Created.
+          headers:
+            ETag: {$ref: "#/components/headers/ETag"}
+            Location: {$ref: "#/components/headers/Location"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/BomOverride"}
+        "204": {description: Replaced with an override that has neither field; the override was deleted.}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "412": {$ref: "#/components/responses/TreeConflict"}
+        "413": {$ref: "#/components/responses/PayloadTooLarge"}
+        "428": {$ref: "#/components/responses/PreconditionRequired"}
+        "500": {$ref: "#/components/responses/InternalError"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
+    delete:
+      tags: [BOM]
+      operationId: deleteBomOverride
+      summary: Delete an override (bom:edit)
+      description: An unknown `targetKind` or an override that does not exist is 404. Increases the draft version.
+      parameters:
+        - {$ref: "#/components/parameters/IfMatch"}
+      responses:
+        "204": {description: Deleted.}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "412": {$ref: "#/components/responses/TreeConflict"}
+        "428": {$ref: "#/components/responses/PreconditionRequired"}
+        "500": {$ref: "#/components/responses/InternalError"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
+  /projects/{org}/{proj}/bom/spare-rules:
+    parameters:
+      - {$ref: "#/components/parameters/OrgKey"}
+      - {$ref: "#/components/parameters/ProjKey"}
+    get:
+      tags: [BOM]
+      operationId: listBomSpareRules
+      summary: List the spare rules (bom:view, anonymous read)
+      description: Every rule of the project in creation order; not paginated.
+      security:
+        - bearerAuth: []
+        - {}
+      responses:
+        "200":
+          description: All rules.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SpareRuleList"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/MissingRole"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "500": {$ref: "#/components/responses/InternalError"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
+    post:
+      tags: [BOM]
+      operationId: createBomSpareRule
+      summary: Add a spare rule (bom:edit)
+      description: |
+        The spares of a thing with a positive total are `max(min, ceil(total * ratio) +
+        add)`, computed in integer math. `ratio` is a JSON number from 0 to 10 with at
+        most two decimals; a number with more decimals, or a string, returns 400.
+
+        * `material`: `targetId` must be an active material (400, field error on
+          `targetId`). The rule keeps working if the material is retired later.
+        * `partbookCategory`: `targetId` must be 24 lower case hexadecimal characters
+          (400) and a category that partbook confirms (400 if it does not, 503
+          `upstream_unavailable` if partbook cannot be reached or is not configured).
+
+        A second rule for the same target returns 409 `rule_exists`. Writes increase the
+        draft version and are audit logged (`spare_rule_create`, `spare_rule_update`,
+        `spare_rule_delete`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/SpareRuleCreate"}
+      responses:
+        "201":
+          description: Created.
+          headers:
+            ETag: {$ref: "#/components/headers/ETag"}
+            Location: {$ref: "#/components/headers/Location"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SpareRule"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "409":
+          description: Business conflict, `rule_exists`.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ErrorResponse"}
+              examples:
+                rule_exists: {$ref: "#/components/examples/RuleExists"}
+        "412": {$ref: "#/components/responses/TreeConflict"}
+        "413": {$ref: "#/components/responses/PayloadTooLarge"}
+        "500": {$ref: "#/components/responses/InternalError"}
+        "503":
+          description: "`upstream_unavailable`: a `partbookCategory` rule needs partbook, or the identity provider keys are not available."
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ErrorResponse"}
+              example: {error: {code: upstream_unavailable, message: Partbook is not configured.}}
+  /projects/{org}/{proj}/bom/spare-rules/{ruleId}:
+    parameters:
+      - {$ref: "#/components/parameters/OrgKey"}
+      - {$ref: "#/components/parameters/ProjKey"}
+      - {$ref: "#/components/parameters/RuleId"}
+    patch:
+      tags: [BOM]
+      operationId: updateBomSpareRule
+      summary: Change a spare rule (bom:edit)
+      description: Only `ratio`, `add` and `min` can change; the target of a rule cannot. Increases the draft version.
+      parameters:
+        - {$ref: "#/components/parameters/IfMatch"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/SpareRuleUpdate"}
+      responses:
+        "200":
+          description: Updated (or unchanged).
+          headers:
+            ETag: {$ref: "#/components/headers/ETag"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SpareRule"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "412": {$ref: "#/components/responses/TreeConflict"}
+        "413": {$ref: "#/components/responses/PayloadTooLarge"}
+        "428": {$ref: "#/components/responses/PreconditionRequired"}
+        "500": {$ref: "#/components/responses/InternalError"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
+    delete:
+      tags: [BOM]
+      operationId: deleteBomSpareRule
+      summary: Delete a spare rule (bom:edit)
+      description: Increases the draft version.
+      parameters:
+        - {$ref: "#/components/parameters/IfMatch"}
+      responses:
+        "204": {description: Deleted.}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "412": {$ref: "#/components/responses/TreeConflict"}
+        "428": {$ref: "#/components/responses/PreconditionRequired"}
+        "500": {$ref: "#/components/responses/InternalError"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
   /orgs/{org}/bindings:
     parameters:
       - {$ref: "#/components/parameters/OrgKey"}
@@ -1222,6 +1510,39 @@ components:
       in: path
       required: true
       schema: {type: string}
+    TargetKind:
+      name: targetKind
+      in: path
+      required: true
+      description: "What the override is about: `item`, `partbook` or `custom`. Any other value returns 404."
+      schema: {$ref: "#/components/schemas/BomChildKind"}
+    TargetId:
+      name: targetId
+      in: path
+      required: true
+      description: An item id, a partbook part id or a custom part id, by `targetKind`.
+      schema: {type: string}
+    RuleId:
+      name: ruleId
+      in: path
+      required: true
+      schema: {type: string}
+    IfMatchOptional:
+      name: If-Match
+      in: header
+      required: false
+      description: |
+        The `ETag` of the resource as last read, to replace it. Send this or
+        `If-None-Match`, not both; with neither the request returns 428. `*` returns 428;
+        a stale or weak tag, or a resource that does not exist, returns 412; a malformed
+        value or more than one tag returns 400.
+      schema: {type: string, examples: ['"3"']}
+    IfNoneMatch:
+      name: If-None-Match
+      in: header
+      required: false
+      description: "`*` to create the resource only if it does not exist yet (412 `version_conflict` if it does). Any other value returns 400."
+      schema: {type: string, enum: ["*"]}
     IfMatch:
       name: If-Match
       in: header
@@ -1683,6 +2004,123 @@ components:
         model: {type: string, maxLength: 100, description: Empty string clears.}
         url: {type: string, maxLength: 2000, description: Empty string clears.}
         note: {type: string, maxLength: 2000, description: Empty string clears.}
+    BomSpareSource:
+      type: string
+      description: "Where the spares come from: `override` (the thing's override), `rule` (a spare rule) or `none` (0 spares)."
+      enum: [override, rule, none]
+    BomTotalsItem:
+      type: object
+      required: [itemId, code, partNumber, name, type, total, spares, required, spareSource, material, revision]
+      properties:
+        itemId: {type: string}
+        code: {type: string, examples: ["P-0401"]}
+        partNumber: {type: string, examples: ["6083-23-P-0401"]}
+        name: {type: string}
+        type: {$ref: "#/components/schemas/ItemType"}
+        total: {type: integer, minimum: 0, maximum: 1000000000000000}
+        spares: {type: integer, minimum: 0}
+        required: {type: integer, minimum: 0, description: "`total` plus `spares`."}
+        spareSource: {$ref: "#/components/schemas/BomSpareSource"}
+        material:
+          description: The effective material (the override's, else the item's own); null if none.
+          oneOf:
+            - {$ref: "#/components/schemas/MaterialRef"}
+            - {type: "null"}
+        revision: {type: [integer, "null"]}
+    BomTotalsPurchased:
+      type: object
+      required: [kind, id, name, brand, model, total, spares, required, spareSource]
+      properties:
+        kind: {type: string, enum: [partbook, custom]}
+        id: {type: string, description: A partbook part id or a custom part id.}
+        name: {type: string, description: Empty for a partbook part until partbook is integrated.}
+        brand: {type: string}
+        model: {type: string}
+        total: {type: integer, minimum: 0, maximum: 1000000000000000}
+        spares: {type: integer, minimum: 0}
+        required: {type: integer, minimum: 0}
+        spareSource: {$ref: "#/components/schemas/BomSpareSource"}
+    BomTotals:
+      type: object
+      required: [version, items, purchased]
+      properties:
+        version: {type: integer, description: "The draft version the totals were read at; equal to the `ETag`."}
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/BomTotalsItem"}
+        purchased:
+          type: array
+          items: {$ref: "#/components/schemas/BomTotalsPurchased"}
+    BomOverrideInput:
+      type: object
+      additionalProperties: false
+      properties:
+        materialId:
+          type: [string, "null"]
+          description: An active material; only for an `item` target that is a part. Overrides the material of the item.
+        spares:
+          type: [integer, "null"]
+          minimum: 0
+          maximum: 9999
+          description: Used instead of any spare rule.
+    BomOverride:
+      type: object
+      required: [targetKind, targetId, materialId, spares, version, createdAt, updatedAt]
+      properties:
+        targetKind: {$ref: "#/components/schemas/BomChildKind"}
+        targetId: {type: string}
+        materialId: {type: [string, "null"]}
+        spares: {type: [integer, "null"], minimum: 0, maximum: 9999}
+        version: {type: integer, readOnly: true}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
+    BomOverrideList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/BomOverride"}
+    SpareRuleTargetKind:
+      type: string
+      enum: [material, partbookCategory]
+    SpareRule:
+      type: object
+      required: [id, targetKind, targetId, ratio, add, min, version, createdAt, updatedAt]
+      properties:
+        id: {type: string}
+        targetKind: {$ref: "#/components/schemas/SpareRuleTargetKind"}
+        targetId: {type: string, description: "A material id, or a partbook category id."}
+        ratio: {type: number, minimum: 0, maximum: 10, description: "At most two decimals, for example 0.5 for 50% of the total."}
+        add: {type: integer, minimum: 0, maximum: 9999}
+        min: {type: integer, minimum: 0, maximum: 9999}
+        version: {type: integer, readOnly: true}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
+    SpareRuleList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/SpareRule"}
+    SpareRuleCreate:
+      type: object
+      additionalProperties: false
+      required: [targetKind, targetId, ratio, add, min]
+      properties:
+        targetKind: {$ref: "#/components/schemas/SpareRuleTargetKind"}
+        targetId: {type: string, minLength: 1}
+        ratio: {type: number, minimum: 0, maximum: 10, description: "At most two decimals; a number with more returns 400."}
+        add: {type: integer, minimum: 0, maximum: 9999}
+        min: {type: integer, minimum: 0, maximum: 9999}
+    SpareRuleUpdate:
+      type: object
+      additionalProperties: false
+      properties:
+        ratio: {type: number, minimum: 0, maximum: 10, description: "At most two decimals; a number with more returns 400."}
+        add: {type: integer, minimum: 0, maximum: 9999}
+        min: {type: integer, minimum: 0, maximum: 9999}
     BindingSubjectType:
       type: string
       enum: [group, realm_role, client_role, user]
@@ -1764,7 +2202,7 @@ components:
             Business: `numbers_exhausted`, `invalid_parent`, `has_active_children`,
             `parent_obsolete`, `top_assembly_immutable`, `prefix_taken`, `key_taken`,
             `binding_exists`, `material_exists`, `outside_subtree`, `line_exists`,
-            `custom_part_linked`, `bom_conflict`.
+            `custom_part_linked`, `bom_conflict`, `rule_exists`.
         message: {type: string, description: English fallback text; never contains internal details.}
         details:
           type: object
@@ -1808,6 +2246,9 @@ components:
     CustomPartLinked:
       summary: The custom part is linked to partbook.
       value: {error: {code: custom_part_linked, message: The custom part is linked to partbook and cannot be changed or used by new lines.}}
+    RuleExists:
+      summary: The target already has a spare rule.
+      value: {error: {code: rule_exists, message: A spare rule for this material or category already exists; change it instead.}}
     NumbersExhausted:
       summary: The scheme has no number left.
       value: {error: {code: numbers_exhausted, message: No more numbers can be allocated under this parent.}}

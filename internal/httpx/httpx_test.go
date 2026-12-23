@@ -360,3 +360,50 @@ func TestCORS(t *testing.T) {
 		t.Fatal("CORS enabled without configuration")
 	}
 }
+
+func TestPutPrecondition(t *testing.T) {
+	cases := []struct {
+		name        string
+		none, match []string
+		exists      bool
+		current     int64
+		status      int // 0 = ok
+		code        string
+		wantCreate  bool
+	}{
+		{name: "create", none: []string{`*`}, wantCreate: true},
+		{name: "create padded", none: []string{` * `}, wantCreate: true},
+		{name: "create but exists", none: []string{`*`}, exists: true, current: 2, status: 412, code: "version_conflict", wantCreate: true},
+		{name: "replace", match: []string{`"2"`}, exists: true, current: 2},
+		{name: "replace stale", match: []string{`"1"`}, exists: true, current: 2, status: 412, code: "version_conflict"},
+		{name: "replace missing", match: []string{`"1"`}, status: 412, code: "version_conflict"},
+		{name: "neither", status: 428, code: "if_match_required"},
+		{name: "if-match star", match: []string{`*`}, status: 428, code: "if_match_required"},
+		{name: "none not star", none: []string{`"2"`}, status: 400, code: "invalid_request"},
+		{name: "two none", none: []string{`*`, `*`}, status: 400, code: "invalid_request"},
+		{name: "both", none: []string{`*`}, match: []string{`"2"`}, status: 400, code: "invalid_request"},
+		{name: "bad if-match", match: []string{`2`}, status: 400, code: "invalid_request"},
+	}
+	for _, c := range cases {
+		r := httptest.NewRequest("PUT", "/", nil)
+		for _, h := range c.none {
+			r.Header.Add("If-None-Match", h)
+		}
+		for _, h := range c.match {
+			r.Header.Add("If-Match", h)
+		}
+		p, err := ParsePutPrecondition(r)
+		if err == nil {
+			err = p.Check(c.exists, c.current)
+		}
+		switch {
+		case c.status == 0 && err != nil:
+			t.Errorf("%s: unexpected %v", c.name, err)
+		case c.status != 0 && (err == nil || err.Status != c.status || err.Code != c.code):
+			t.Errorf("%s: got %+v want %d %s", c.name, err, c.status, c.code)
+		}
+		if err == nil && p.CreateOnly != c.wantCreate {
+			t.Errorf("%s: CreateOnly = %v", c.name, p.CreateOnly)
+		}
+	}
+}

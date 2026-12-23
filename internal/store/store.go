@@ -29,6 +29,8 @@ const (
 	CollBOMDrafts     = "bomDrafts"
 	CollBOMLines      = "bomLines"
 	CollCustomParts   = "customParts"
+	CollBOMOverrides  = "bomOverrides"
+	CollSpareRules    = "spareRules"
 )
 
 // Store is a handle on one MongoDB database.
@@ -66,6 +68,8 @@ func (s *Store) Materials() *mongo.Collection     { return s.db.Collection(CollM
 func (s *Store) BOMDrafts() *mongo.Collection     { return s.db.Collection(CollBOMDrafts) }
 func (s *Store) BOMLines() *mongo.Collection      { return s.db.Collection(CollBOMLines) }
 func (s *Store) CustomParts() *mongo.Collection   { return s.db.Collection(CollCustomParts) }
+func (s *Store) BOMOverrides() *mongo.Collection  { return s.db.Collection(CollBOMOverrides) }
+func (s *Store) SpareRules() *mongo.Collection    { return s.db.Collection(CollSpareRules) }
 
 // Ping checks that the primary is reachable.
 func (s *Store) Ping(ctx context.Context) error {

@@ -50,7 +50,8 @@ func (a *App) bumpDraft(ctx context.Context, projectID string) error {
 // needs, in one query.
 func (a *App) projectItems(ctx context.Context, projectID string) ([]store.Item, error) {
 	cur, err := a.Store.Items().Find(ctx, bson.M{"projectId": projectID}, options.Find().
-		SetProjection(bson.M{"projectId": 1, "type": 1, "code": 1, "name": 1, "parentId": 1, "status": 1}))
+		SetProjection(bson.M{"projectId": 1, "type": 1, "code": 1, "name": 1, "parentId": 1, "status": 1,
+			"materialId": 1, "revision": 1}))
 	if err != nil {
 		return nil, err
 	}

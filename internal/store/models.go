@@ -197,3 +197,40 @@ type CustomPart struct {
 	CreatedAt        time.Time `bson:"createdAt" json:"createdAt"`
 	UpdatedAt        time.Time `bson:"updatedAt" json:"updatedAt"`
 }
+
+// Spare rule target kinds.
+const (
+	RuleMaterial         = "material"
+	RulePartbookCategory = "partbookCategory"
+)
+
+// BOMOverride changes the material or the spares of one thing a BOM uses. It
+// hangs on the used thing (TargetKind is a BOM line child kind), not on a
+// line. A document with both fields nil does not exist.
+type BOMOverride struct {
+	ID         string    `bson:"_id" json:"id"`
+	ProjectID  string    `bson:"projectId" json:"projectId"`
+	TargetKind string    `bson:"targetKind" json:"targetKind"`
+	TargetID   string    `bson:"targetId" json:"targetId"`
+	MaterialID *string   `bson:"materialId" json:"materialId"`
+	Spares     *int      `bson:"spares" json:"spares"`
+	Version    int64     `bson:"version" json:"version"`
+	CreatedAt  time.Time `bson:"createdAt" json:"createdAt"`
+	UpdatedAt  time.Time `bson:"updatedAt" json:"updatedAt"`
+}
+
+// SpareRule says how many spares of everything with a material, or in a
+// partbook category, a project keeps. RatioPct is the ratio in hundredths
+// (50 is 0.5), so that no floating point number is stored.
+type SpareRule struct {
+	ID         string    `bson:"_id" json:"id"`
+	ProjectID  string    `bson:"projectId" json:"projectId"`
+	TargetKind string    `bson:"targetKind" json:"targetKind"`
+	TargetID   string    `bson:"targetId" json:"targetId"`
+	RatioPct   int       `bson:"ratioPct" json:"ratioPct"`
+	Add        int       `bson:"add" json:"add"`
+	Min        int       `bson:"min" json:"min"`
+	Version    int64     `bson:"version" json:"version"`
+	CreatedAt  time.Time `bson:"createdAt" json:"createdAt"`
+	UpdatedAt  time.Time `bson:"updatedAt" json:"updatedAt"`
+}

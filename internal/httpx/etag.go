@@ -76,3 +76,55 @@ func CheckIfMatch(r *http.Request, current int64) *APIError {
 	}
 	return nil
 }
+
+// Precondition is the precondition of a PUT that creates or replaces: either
+// create-only (If-None-Match: *) or a replace of a given version (If-Match).
+type Precondition struct {
+	// CreateOnly is true when the request carried If-None-Match: *.
+	CreateOnly bool
+	// Match is the parsed If-Match when CreateOnly is false.
+	Match IfMatch
+}
+
+// ParsePutPrecondition reads the preconditions of a PUT that creates or
+// replaces a resource:
+//
+//	If-None-Match: *           -> create only
+//	If-Match: "3"              -> replace that version
+//	neither                    -> 428 if_match_required
+//	both, or If-None-Match with any other value, or several If-None-Match
+//	headers                    -> 400 invalid_request (field "If-None-Match")
+//
+// A malformed If-Match is 400 as in ParseIfMatch.
+func ParsePutPrecondition(r *http.Request) (Precondition, *APIError) {
+	none := r.Header.Values("If-None-Match")
+	if len(none) == 0 {
+		m, err := ParseIfMatch(r)
+		return Precondition{Match: m}, err
+	}
+	if len(none) > 1 || strings.TrimSpace(none[0]) != "*" {
+		return Precondition{}, InvalidField("If-None-Match", FieldInvalid, `Only "*" is supported.`)
+	}
+	if len(r.Header.Values("If-Match")) > 0 {
+		return Precondition{}, InvalidField("If-None-Match", FieldInvalid, "Send either If-None-Match or If-Match, not both.")
+	}
+	return Precondition{CreateOnly: true}, nil
+}
+
+// Check compares the precondition with the stored resource: current is its
+// version and exists tells whether it exists. It returns nil when the write
+// may go ahead, otherwise 412 version_conflict: the resource exists although
+// the request wanted to create it, or it is missing or at another version
+// although the request wanted to replace a given version.
+func (p Precondition) Check(exists bool, current int64) *APIError {
+	if p.CreateOnly {
+		if exists {
+			return VersionConflict()
+		}
+		return nil
+	}
+	if !exists || !p.Match.Matches(current) {
+		return VersionConflict()
+	}
+	return nil
+}
