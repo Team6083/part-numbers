@@ -13,14 +13,30 @@ import (
 	"github.com/team6083/part-numbers/internal/store"
 )
 
-// Scope is a numbering scope.
+// Scope names one kind of permission on a project: numbering:* for part
+// numbers and the item tree, bom:* for the bill of materials.
 type Scope string
 
 const (
 	NumberingView  Scope = "numbering:view"
 	NumberingEdit  Scope = "numbering:edit"
 	NumberingAdmin Scope = "numbering:admin"
+
+	BOMView    Scope = "bom:view"
+	BOMEdit    Scope = "bom:edit"
+	BOMRelease Scope = "bom:release"
 )
+
+// ViewScope is the scope a caller needs just to know that something guarded
+// by scope exists: without it the answer is 404, with it but without scope
+// itself 403.
+func ViewScope(scope Scope) Scope {
+	switch scope {
+	case BOMView, BOMEdit, BOMRelease:
+		return BOMView
+	}
+	return NumberingView
+}
 
 // Authorizer is the single authorization seam. A nil principal is the
 // anonymous caller. Roles are store.RoleViewer/RoleEditor/RoleAdmin, or ""
@@ -33,7 +49,9 @@ type Authorizer interface {
 	// OrgRole is the role granted on the org itself (server admin, or org
 	// bindings; visibility does not apply). "" for none.
 	OrgRole(ctx context.Context, p *auth.Principal, orgID string) (string, error)
-	// MyScopes lists the scopes p holds on project, in view, edit, admin order.
+	// MyScopes lists every scope p holds on project: the numbering scopes
+	// first, then the bom scopes, each group in view, edit, admin (release)
+	// order.
 	MyScopes(ctx context.Context, p *auth.Principal, project *store.Project) ([]Scope, error)
 	// CanViewOrg: org viewer (or better), or at least one project of the org
 	// is visible to p.
@@ -70,16 +88,17 @@ func MaxRole(a, b string) string {
 	return a
 }
 
-// ScopesForRole maps a role to its scopes: viewer view; editor adds edit;
-// admin adds admin.
+// ScopesForRole maps a role to its scopes: viewer gets numbering:view and
+// bom:view; editor adds numbering:edit and bom:edit; admin adds
+// numbering:admin and bom:release. The numbering scopes come first.
 func ScopesForRole(role string) []Scope {
 	switch role {
 	case store.RoleAdmin:
-		return []Scope{NumberingView, NumberingEdit, NumberingAdmin}
+		return []Scope{NumberingView, NumberingEdit, NumberingAdmin, BOMView, BOMEdit, BOMRelease}
 	case store.RoleEditor:
-		return []Scope{NumberingView, NumberingEdit}
+		return []Scope{NumberingView, NumberingEdit, BOMView, BOMEdit}
 	case store.RoleViewer:
-		return []Scope{NumberingView}
+		return []Scope{NumberingView, BOMView}
 	}
 	return nil
 }

@@ -58,8 +58,8 @@ type projectView struct {
 }
 
 // projectViews builds the views of projects in one go (orgs and aliases are
-// fetched in two queries). p may be nil (anonymous): myScopes is then just
-// numbering:view.
+// fetched in two queries). p may be nil (anonymous): myScopes is then the
+// view scopes, numbering:view and bom:view.
 func (a *App) projectViews(ctx context.Context, p *auth.Principal, projects []store.Project, known map[string]*store.Org) ([]projectView, error) {
 	orgs := map[string]*store.Org{}
 	for id, o := range known {
@@ -106,7 +106,7 @@ func (a *App) projectViews(ctx context.Context, p *auth.Principal, projects []st
 		pr := &projects[i]
 		var scopes []authz.Scope
 		if p == nil {
-			scopes = []authz.Scope{authz.NumberingView}
+			scopes = authz.ScopesForRole(store.RoleViewer)
 		} else {
 			var err error
 			if scopes, err = a.Authorizer.MyScopes(ctx, p, pr); err != nil {

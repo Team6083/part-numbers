@@ -26,6 +26,9 @@ const (
 	CollBindings      = "bindings"
 	CollUsers         = "users"
 	CollMaterials     = "materials"
+	CollBOMDrafts     = "bomDrafts"
+	CollBOMLines      = "bomLines"
+	CollCustomParts   = "customParts"
 )
 
 // Store is a handle on one MongoDB database.
@@ -60,6 +63,9 @@ func (s *Store) Items() *mongo.Collection         { return s.db.Collection(CollI
 func (s *Store) Bindings() *mongo.Collection      { return s.db.Collection(CollBindings) }
 func (s *Store) Users() *mongo.Collection         { return s.db.Collection(CollUsers) }
 func (s *Store) Materials() *mongo.Collection     { return s.db.Collection(CollMaterials) }
+func (s *Store) BOMDrafts() *mongo.Collection     { return s.db.Collection(CollBOMDrafts) }
+func (s *Store) BOMLines() *mongo.Collection      { return s.db.Collection(CollBOMLines) }
+func (s *Store) CustomParts() *mongo.Collection   { return s.db.Collection(CollCustomParts) }
 
 // Ping checks that the primary is reachable.
 func (s *Store) Ping(ctx context.Context) error {

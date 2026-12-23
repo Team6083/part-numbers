@@ -19,7 +19,8 @@ import (
 //     missing_role, an unreachable IdP is 503.
 //  2. No token: allowed only on anonymous-read endpoints and only while PUBLIC_PROJECTS_ENABLED; otherwise 401.
 //  3. A key in the path that is not 1-16 lowercase letters or digits is 404.
-//  4. Load the org and project by key. Without numbering:view the answer is
+//  4. Load the org and project by key. Without the view scope of the area
+//     (numbering:view, or bom:view for BOM endpoints) the answer is
 //     404 not_found (an anonymous caller gets 401 instead, so a missing and a
 //     private project look the same). With view but without the needed scope
 //     it is 403 forbidden.
@@ -123,14 +124,15 @@ func (a *App) ProjectAccessByID(ctx context.Context, p *auth.Principal, projectI
 
 // authorizeProject applies step 4: view first (404/401), then the scope (403).
 func (a *App) authorizeProject(ctx context.Context, p *auth.Principal, org *store.Org, proj *store.Project, scope authz.Scope) (*ProjectAccess, error) {
-	view, err := a.Authorizer.Permitted(ctx, p, proj, authz.NumberingView)
+	viewScope := authz.ViewScope(scope)
+	view, err := a.Authorizer.Permitted(ctx, p, proj, viewScope)
 	if err != nil {
 		return nil, err
 	}
 	if !view {
 		return nil, NotFoundFor(p)
 	}
-	if scope != authz.NumberingView {
+	if scope != viewScope {
 		ok, err := a.Authorizer.Permitted(ctx, p, proj, scope)
 		if err != nil {
 			return nil, err

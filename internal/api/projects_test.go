@@ -24,7 +24,7 @@ func TestCreateProject(t *testing.T) {
 	p := r.JSON(t)
 	if p["scheme"] != "xxyy" || p["visibility"] != "private" || p["prefix"] != "6083-23" ||
 		p["orgKey"] != "6083" || p["orgName"] != "Org 6083" || p["version"] != float64(1) ||
-		str(p["previousPrefixes"]) != "[]" || str(p["myScopes"]) != "[numbering:view numbering:edit numbering:admin]" {
+		str(p["previousPrefixes"]) != "[]" || str(p["myScopes"]) != "[numbering:view numbering:edit numbering:admin bom:view bom:edit bom:release]" {
 		t.Fatalf("%v", p)
 	}
 	if r.Header.Get("Location") != "/api/v1/projects/6083/23" || etag(r) != `"1"` {
@@ -196,7 +196,7 @@ func TestPublicProjectsFlagOn(t *testing.T) {
 
 	r := w.status(w.do("GET", "/projects/6083/pub", "", nil), 200)
 	p := r.JSON(t)
-	if str(p["myScopes"]) != "[numbering:view]" || etag(r) != `"1"` {
+	if str(p["myScopes"]) != "[numbering:view bom:view]" || etag(r) != `"1"` {
 		t.Fatalf("%v", p)
 	}
 	if _, has := p["createdBy"]; has {
@@ -214,7 +214,7 @@ func TestPublicProjectsFlagOn(t *testing.T) {
 	w.code(w.do("PATCH", "/projects/6083/pub", "", m{"name": "x"}, apitest.IfMatch(`"1"`)), 401, "unauthenticated")
 	// A logged-in stranger reads the public project but cannot write it.
 	u := w.user("rando")
-	if s := w.status(w.do("GET", "/projects/6083/pub", u, nil), 200).JSON(t)["myScopes"]; str(s) != "[numbering:view]" {
+	if s := w.status(w.do("GET", "/projects/6083/pub", u, nil), 200).JSON(t)["myScopes"]; str(s) != "[numbering:view bom:view]" {
 		t.Fatalf("%v", s)
 	}
 	w.code(w.do("PATCH", "/projects/6083/pub", u, m{"name": "x"}, apitest.IfMatch(`"1"`)), 403, "forbidden")
@@ -235,7 +235,7 @@ func TestProjectVisibilityAndRoles(t *testing.T) {
 	w.code(w.do("PATCH", "/projects/6083/priv", user, m{"name": "x"}, apitest.IfMatch(`"1"`)), 404, "not_found")
 	// internal: readable by every signed-in user, not writable.
 	r := w.status(w.do("GET", "/projects/6083/int", user, nil), 200).JSON(t)
-	if str(r["myScopes"]) != "[numbering:view]" {
+	if str(r["myScopes"]) != "[numbering:view bom:view]" {
 		t.Fatalf("%v", r)
 	}
 	w.code(w.do("PATCH", "/projects/6083/int", user, m{"name": "x"}, apitest.IfMatch(`"1"`)), 403, "forbidden")

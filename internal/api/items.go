@@ -356,6 +356,9 @@ func (a *App) updateItem(w http.ResponseWriter, r *http.Request) error {
 			if err := a.checkReparent(ctx, &cur, *in.ParentID); err != nil {
 				return err
 			}
+			if err := a.checkBOMOnReparent(ctx, cur.ProjectID, cur.ID, *in.ParentID); err != nil {
+				return err
+			}
 			set["parentId"], out.ParentID = *in.ParentID, in.ParentID
 		}
 		fe, err := a.checkRefs(ctx, refsTarget{Type: cur.Type, ProjectID: cur.ProjectID, ParentID: *in.ParentID, Current: &cur}, in.refs())

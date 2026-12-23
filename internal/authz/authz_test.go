@@ -222,7 +222,7 @@ func TestVisibility(t *testing.T) {
 		t.Error("anonymous reads public with the flag off")
 	}
 	sc, _ := on.MyScopes(ctx, nil, public)
-	if !slices.Equal(sc, []authz.Scope{authz.NumberingView}) {
+	if !slices.Equal(sc, []authz.Scope{authz.NumberingView, authz.BOMView}) {
 		t.Errorf("anonymous scopes = %v", sc)
 	}
 	// Visibility never lowers a binding.
@@ -242,15 +242,16 @@ func TestServerAdminAndScopes(t *testing.T) {
 		t.Fatalf("admin role = %q", r)
 	}
 	sc, _ := a.MyScopes(ctx, admin, priv)
-	if !slices.Equal(sc, []authz.Scope{authz.NumberingView, authz.NumberingEdit, authz.NumberingAdmin}) {
+	if !slices.Equal(sc, []authz.Scope{authz.NumberingView, authz.NumberingEdit, authz.NumberingAdmin, authz.BOMView, authz.BOMEdit, authz.BOMRelease}) {
 		t.Fatalf("scopes = %v", sc)
 	}
 	if r, _ := a.OrgRole(ctx, admin, "o"); r != store.RoleAdmin {
 		t.Fatalf("org role = %q", r)
 	}
 	for role, want := range map[string][]authz.Scope{
-		store.RoleViewer: {authz.NumberingView},
-		store.RoleEditor: {authz.NumberingView, authz.NumberingEdit},
+		store.RoleViewer: {authz.NumberingView, authz.BOMView},
+		store.RoleEditor: {authz.NumberingView, authz.NumberingEdit, authz.BOMView, authz.BOMEdit},
+		store.RoleAdmin:  {authz.NumberingView, authz.NumberingEdit, authz.NumberingAdmin, authz.BOMView, authz.BOMEdit, authz.BOMRelease},
 		"":               nil,
 	} {
 		if got := authz.ScopesForRole(role); !slices.Equal(got, want) {
@@ -432,6 +433,17 @@ func TestIsAdminAnywhere(t *testing.T) {
 		got, err := a.IsAdminAnywhere(ctx, c.p)
 		if err != nil || got != c.want {
 			t.Errorf("%s: %v %v", name, got, err)
+		}
+	}
+}
+
+func TestViewScope(t *testing.T) {
+	for scope, want := range map[authz.Scope]authz.Scope{
+		authz.NumberingView: authz.NumberingView, authz.NumberingAdmin: authz.NumberingView,
+		authz.BOMView: authz.BOMView, authz.BOMEdit: authz.BOMView, authz.BOMRelease: authz.BOMView,
+	} {
+		if got := authz.ViewScope(scope); got != want {
+			t.Errorf("ViewScope(%s) = %s, want %s", scope, got, want)
 		}
 	}
 }

@@ -38,6 +38,18 @@ func (s *Store) EnsureIndexes(ctx context.Context) error {
 		{s.Materials(), []mongo.IndexModel{
 			{Keys: bson.D{{Key: "nameLower", Value: 1}}, Options: options.Index().SetUnique(true).SetName("nameLower_unique")},
 		}},
+		{s.BOMDrafts(), []mongo.IndexModel{
+			{Keys: bson.D{{Key: "projectId", Value: 1}}, Options: options.Index().SetUnique(true).SetName("projectId_unique")},
+		}},
+		{s.BOMLines(), []mongo.IndexModel{
+			{Keys: bson.D{{Key: "projectId", Value: 1}, {Key: "parentItemId", Value: 1}, {Key: "childKind", Value: 1}, {Key: "childId", Value: 1}},
+				Options: options.Index().SetUnique(true).SetName("projectId_parentItemId_childKind_childId_unique")},
+			{Keys: bson.D{{Key: "projectId", Value: 1}, {Key: "childKind", Value: 1}, {Key: "childId", Value: 1}},
+				Options: options.Index().SetName("projectId_childKind_childId")},
+		}},
+		{s.CustomParts(), []mongo.IndexModel{
+			{Keys: bson.D{{Key: "projectId", Value: 1}}, Options: options.Index().SetName("projectId")},
+		}},
 		// users use _id = sub, which MongoDB indexes already.
 	}
 	for _, sp := range specs {

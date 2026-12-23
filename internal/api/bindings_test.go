@@ -176,7 +176,7 @@ func TestBindingsGrantAccess(t *testing.T) {
 	// A group binding on /6083 covers its sub-groups, not /60831 nor a parent group.
 	w.bind("/orgs/6083", "group", "/6083", "viewer")
 	r := w.status(w.do("GET", "/projects/6083/23", mech, nil), 200).JSON(t)
-	if str(r["myScopes"]) != "[numbering:view]" {
+	if str(r["myScopes"]) != "[numbering:view bom:view]" {
 		t.Fatalf("%v", r)
 	}
 	w.code(w.do("GET", "/projects/6083/23", lookalike, nil), 404, "not_found")
@@ -197,7 +197,7 @@ func TestBindingsGrantAccess(t *testing.T) {
 	w.bind("/projects/6083/23", "realm_role", "mechanics", "viewer")
 	editor := w.user("ed", apitest.WithRealmRoles("mechanics"))
 	r = w.status(w.do("GET", "/projects/6083/23", editor, nil), 200).JSON(t)
-	if str(r["myScopes"]) != "[numbering:view numbering:edit]" {
+	if str(r["myScopes"]) != "[numbering:view numbering:edit bom:view bom:edit]" {
 		t.Fatalf("%v", r)
 	}
 
@@ -205,7 +205,7 @@ func TestBindingsGrantAccess(t *testing.T) {
 	w.bind("/projects/6083/23", "client_role", "tools:lead", "admin")
 	lead := w.user("lead", func(tk *testutil.Token) { tk.ResourceAccess = map[string][]string{"tools": {"lead"}} })
 	r = w.status(w.do("GET", "/projects/6083/23", lead, nil), 200).JSON(t)
-	if str(r["myScopes"]) != "[numbering:view numbering:edit numbering:admin]" {
+	if str(r["myScopes"]) != "[numbering:view numbering:edit numbering:admin bom:view bom:edit bom:release]" {
 		t.Fatalf("%v", r)
 	}
 	// ... and the admin may now change the name, but not the prefix.

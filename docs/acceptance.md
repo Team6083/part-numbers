@@ -44,6 +44,7 @@ Run: `go test -race -count=1 ./...` (needs Docker; MongoDB is started with testc
 | Obsoleting an assembly with active children returns 409 `has_active_children`; restoring a child of an obsolete parent returns 409 `parent_obsolete` | `TestItemObsoleteRestore` (`items_tree_test.go`) |
 | Obsoleting or moving 0000 returns 409 `top_assembly_immutable`; renaming the project leaves 0000's name unchanged | `TestItemReparent`, `TestItemObsoleteRestore`, `TestUpdateProject` (`projects_test.go`) |
 | Moving an obsolete assembly returns 400 | `TestItemReparent` (`items_tree_test.go`) |
+| Moving an assembly that would leave a BOM line whose item is no longer below its assembly returns 409 `bom_conflict` and lists the lines in `details.lines` | `TestBOMReparentConflict` (`internal/api/bom_test.go`); pure function: `TestBrokenByMove` (`internal/bom/bom_test.go`) |
 
 ## Prefix changes
 
@@ -64,6 +65,27 @@ Run: `go test -race -count=1 ./...` (needs Docker; MongoDB is started with testc
 | `private` is 404 to non-members; `internal` is readable but not writable by every signed-in user | `TestVisibility` (`authz_test.go`), `TestProjectVisibilityAndRoles` (`projects_test.go`), `TestItemPermissions` (`partnumbers_test.go`) |
 | An editor obsoleting gets 403 `forbidden`; a user outside `ALLOWED_ROLES` gets 403 `missing_role` | `TestItemPermissions` (`partnumbers_test.go`), `TestProjectVisibilityAndRoles` (`projects_test.go`) |
 | With `PUBLIC_PROJECTS_ENABLED=false`, anonymous reads of `public` return 401 and setting `public` returns 400; when enabled, anonymous reads work and omit `createdBy` | `TestPublicProjectsFlagOff`, `TestPublicProjectsFlagOn` (`projects_test.go`), `TestItemPublicAnonymousRead` (`partnumbers_test.go`) |
+
+## BOM
+
+| Acceptance item | Tests (file) |
+| --- | --- |
+| With 0400 under 0200 and 0401 under 0400, 0000 and 0200 can both use 0401; 0300 using 0401 returns 409 `outside_subtree`, and so does 0400 using 0200 | `TestBOMSubtreeAndChildRules` (`internal/api/bom_test.go`); pure function: `TestIsStrictDescendant` (`internal/bom/bom_test.go`) |
+| Using a multibody part, an obsolete item, or an item of another project returns 400 with a field error on `childId`; the assembly must be an active assembly of the project (400 on `parentItemId`) | `TestBOMSubtreeAndChildRules` |
+| A second line for the same assembly and child returns 409 `line_exists` | `TestBOMSubtreeAndChildRules` |
+| `quantity` must be 1–9999, `note` at most 500 characters, unknown fields and `childKind` values return 400 | `TestBOMLineValidation` |
+| A line can change `quantity` and `note` only, with `If-Match`; deleting returns 204; a change that changes nothing is not written | `TestBOMLineLifecycleAndViews` |
+| Lines carry display data of the assembly and the child (item or custom part) and their own `problems` | `TestBOMLineLifecycleAndViews`, `TestBOMObsoleteReference`, `TestBOMOutsideSubtreeProblem` |
+| 0200 uses 0401; moving 0400 from 0200 to 0300 returns 409 `bom_conflict` with the line in `details`; after deleting the line the move succeeds | `TestBOMReparentConflict` |
+| Obsoleting a used item is not blocked; the line stays and the draft reports `obsolete_reference` for it, until the item is restored | `TestBOMObsoleteReference` |
+| A line whose item is no longer below its assembly is reported as `outside_subtree`; a draft without lines is reported as `empty_bom` | `TestBOMOutsideSubtreeProblem`, `TestBOMDraftVersion`; pure function: `TestDraftProblems` (`internal/bom/bom_test.go`) |
+| A new project has draft version 0 with `empty_bom`; every line and custom part write adds one to the version and `ETag`, rejected writes and no-op changes do not | `TestBOMDraftVersion`, `TestBOMLineLifecycleAndViews`, `TestBOMCustomParts` |
+| Concurrent writers to one draft, on one or on several replicas, never lose a version increment | `TestBOMConcurrentDraftWrites` |
+| A line created while its item is being moved out from under its assembly never leaves an illegal line | `TestBOMLineCreationRacesReparent` |
+| Custom parts: field limits and URL check; `?linked=false` and `?linked=true` filter; `""` clears optional text; a linked custom part cannot be changed or used by a new line (409 `custom_part_linked`) | `TestBOMCustomParts` |
+| A `partbook` line returns 503 `upstream_unavailable` while partbook is not available | `TestBOMPartbookLinesUnavailable` |
+| A viewer reads the BOM but cannot write (403); an editor writes; a `private` project's BOM is 404 to non-members; a `public` project's BOM is readable anonymously (when enabled) and omits `createdBy` | `TestBOMPermissions`, `TestBOMPublicDisabled` |
+| `myScopes` lists the numbering scopes, then the BOM scopes, for viewer, editor, admin, server admin and anonymous callers | `TestMyScopesIncludeBOM` (`bom_test.go`), `TestServerAdminAndScopes` (`internal/authz/authz_test.go`) |
 
 ## Numbering schemes
 

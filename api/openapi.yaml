@@ -48,6 +48,8 @@ tags:
     description: Users who have signed in, for personal bindings.
   - name: Materials
     description: The site-wide list of machining materials.
+  - name: BOM
+    description: The bill of materials of a project, one editable draft per project.
 security:
   - bearerAuth: []
 paths:
@@ -245,7 +247,7 @@ paths:
       tags: [Projects]
       operationId: getProject
       summary: Get a project (anonymous read)
-      description: Requires `numbering:view`. Anonymous callers get `myScopes` of `["numbering:view"]`.
+      description: Requires `numbering:view`. Anonymous callers get `myScopes` of `["numbering:view", "bom:view"]`.
       security:
         - bearerAuth: []
         - {}
@@ -468,7 +470,9 @@ paths:
         `parentId` moves an active assembly under a new active parent (not itself or
         a descendant). Whether an item may change parent is decided by the numbering
         scheme; the `xxyy` scheme does not allow parts to move (400). The top-level
-        assembly cannot be moved (409 `top_assembly_immutable`). Name and description
+        assembly cannot be moved (409 `top_assembly_immutable`). A move that would leave
+        a BOM line whose item is no longer below its assembly is refused with 409
+        `bom_conflict`; `details.lines` lists those lines. Name and description
         changes are not tree changes.
       parameters:
         - {$ref: "#/components/parameters/IfMatch"}
@@ -491,13 +495,14 @@ paths:
         "404": {$ref: "#/components/responses/NotFound"}
         "405": {$ref: "#/components/responses/MethodNotAllowed"}
         "409":
-          description: Business conflict, `invalid_parent` or `top_assembly_immutable`.
+          description: Business conflict, `invalid_parent`, `top_assembly_immutable` or `bom_conflict`.
           content:
             application/json:
               schema: {$ref: "#/components/schemas/ErrorResponse"}
               examples:
                 invalid_parent: {$ref: "#/components/examples/InvalidParent"}
                 top_assembly_immutable: {$ref: "#/components/examples/TopAssemblyImmutable"}
+                bom_conflict: {$ref: "#/components/examples/BomConflict"}
         "412": {$ref: "#/components/responses/TreeConflict"}
         "413": {$ref: "#/components/responses/PayloadTooLarge"}
         "428": {$ref: "#/components/responses/PreconditionRequired"}
@@ -569,6 +574,272 @@ paths:
               examples:
                 parent_obsolete: {$ref: "#/components/examples/ParentObsolete"}
         "412": {$ref: "#/components/responses/TreeConflict"}
+        "428": {$ref: "#/components/responses/PreconditionRequired"}
+        "500": {$ref: "#/components/responses/InternalError"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
+  /projects/{org}/{proj}/bom:
+    parameters:
+      - {$ref: "#/components/parameters/OrgKey"}
+      - {$ref: "#/components/parameters/ProjKey"}
+    get:
+      tags: [BOM]
+      operationId: getBom
+      summary: Draft overview (bom:view, anonymous read)
+      description: |
+        The version, the number of lines and the problems of the project's BOM draft.
+        The `ETag` is the draft version, which increases on every write to a line or
+        custom part. A project that never wrote a BOM has version 0, no lines and the
+        problem `empty_bom`.
+      security:
+        - bearerAuth: []
+        - {}
+      responses:
+        "200":
+          description: The draft.
+          headers:
+            ETag: {$ref: "#/components/headers/ETag"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/BomDraft"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/MissingRole"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "500": {$ref: "#/components/responses/InternalError"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
+  /projects/{org}/{proj}/bom/lines:
+    parameters:
+      - {$ref: "#/components/parameters/OrgKey"}
+      - {$ref: "#/components/parameters/ProjKey"}
+    get:
+      tags: [BOM]
+      operationId: listBomLines
+      summary: List the BOM lines (bom:view, anonymous read)
+      description: Every line of the draft in creation order; not paginated. Each line carries display data of its assembly and its child, and its own `problems`.
+      security:
+        - bearerAuth: []
+        - {}
+      responses:
+        "200":
+          description: All lines.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/BomLineList"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/MissingRole"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "500": {$ref: "#/components/responses/InternalError"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
+    post:
+      tags: [BOM]
+      operationId: createBomLine
+      summary: Add a line (bom:edit)
+      description: |
+        `parentItemId` must be an active assembly of the project (400, field error on
+        `parentItemId`).
+
+        * `childKind` `item`: `childId` must be an active part or assembly of the same
+          project (400, field error on `childId`; multibody parts and obsolete items are
+          refused) and anywhere below the assembly in the item tree, not the assembly
+          itself (409 `outside_subtree`).
+        * `childKind` `custom`: `childId` must be a custom part of the same project (400)
+          that is not linked to partbook (409 `custom_part_linked`).
+        * `childKind` `partbook`: needs partbook, which is not available (503
+          `upstream_unavailable`).
+
+        The assembly can use a given child only once (409 `line_exists`). Adding a line
+        increases the draft version.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/BomLineCreate"}
+      responses:
+        "201":
+          description: Created.
+          headers:
+            ETag: {$ref: "#/components/headers/ETag"}
+            Location: {$ref: "#/components/headers/Location"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/BomLine"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "409":
+          description: Business conflict, `outside_subtree`, `line_exists` or `custom_part_linked`.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ErrorResponse"}
+              examples:
+                outside_subtree: {$ref: "#/components/examples/OutsideSubtree"}
+                line_exists: {$ref: "#/components/examples/LineExists"}
+                custom_part_linked: {$ref: "#/components/examples/CustomPartLinked"}
+        "412": {$ref: "#/components/responses/TreeConflict"}
+        "413": {$ref: "#/components/responses/PayloadTooLarge"}
+        "500": {$ref: "#/components/responses/InternalError"}
+        "503":
+          description: "`upstream_unavailable`: the line needs partbook, or the identity provider keys are not available."
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ErrorResponse"}
+              example: {error: {code: upstream_unavailable, message: Partbook is not configured.}}
+  /projects/{org}/{proj}/bom/lines/{lineId}:
+    parameters:
+      - {$ref: "#/components/parameters/OrgKey"}
+      - {$ref: "#/components/parameters/ProjKey"}
+      - {$ref: "#/components/parameters/LineId"}
+    patch:
+      tags: [BOM]
+      operationId: updateBomLine
+      summary: Change quantity or note (bom:edit)
+      description: The assembly and the child of a line cannot change; delete the line and add another.
+      parameters:
+        - {$ref: "#/components/parameters/IfMatch"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/BomLineUpdate"}
+      responses:
+        "200":
+          description: Updated (or unchanged).
+          headers:
+            ETag: {$ref: "#/components/headers/ETag"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/BomLine"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "412": {$ref: "#/components/responses/TreeConflict"}
+        "413": {$ref: "#/components/responses/PayloadTooLarge"}
+        "428": {$ref: "#/components/responses/PreconditionRequired"}
+        "500": {$ref: "#/components/responses/InternalError"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
+    delete:
+      tags: [BOM]
+      operationId: deleteBomLine
+      summary: Delete a line (bom:edit)
+      parameters:
+        - {$ref: "#/components/parameters/IfMatch"}
+      responses:
+        "204": {description: Deleted.}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "412": {$ref: "#/components/responses/TreeConflict"}
+        "428": {$ref: "#/components/responses/PreconditionRequired"}
+        "500": {$ref: "#/components/responses/InternalError"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
+  /projects/{org}/{proj}/bom/custom-parts:
+    parameters:
+      - {$ref: "#/components/parameters/OrgKey"}
+      - {$ref: "#/components/parameters/ProjKey"}
+    get:
+      tags: [BOM]
+      operationId: listBomCustomParts
+      summary: List custom parts (bom:view, anonymous read)
+      description: Purchased parts of the project that are not in partbook, in creation order; not paginated.
+      security:
+        - bearerAuth: []
+        - {}
+      parameters:
+        - name: linked
+          in: query
+          required: false
+          description: "`false` lists only parts not linked to partbook, `true` only linked ones. Any other value returns 400."
+          schema: {type: string, enum: ["true", "false"]}
+      responses:
+        "200":
+          description: The custom parts.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CustomPartList"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/MissingRole"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "500": {$ref: "#/components/responses/InternalError"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
+    post:
+      tags: [BOM]
+      operationId: createBomCustomPart
+      summary: Add a custom part (bom:edit)
+      description: Increases the draft version.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/CustomPartCreate"}
+      responses:
+        "201":
+          description: Created.
+          headers:
+            ETag: {$ref: "#/components/headers/ETag"}
+            Location: {$ref: "#/components/headers/Location"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CustomPart"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "412": {$ref: "#/components/responses/TreeConflict"}
+        "413": {$ref: "#/components/responses/PayloadTooLarge"}
+        "500": {$ref: "#/components/responses/InternalError"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
+  /projects/{org}/{proj}/bom/custom-parts/{customPartId}:
+    parameters:
+      - {$ref: "#/components/parameters/OrgKey"}
+      - {$ref: "#/components/parameters/ProjKey"}
+      - {$ref: "#/components/parameters/CustomPartId"}
+    patch:
+      tags: [BOM]
+      operationId: updateBomCustomPart
+      summary: Edit a custom part (bom:edit)
+      description: |
+        A text field that is absent is left alone; an empty string clears `brand`, `model`,
+        `url` and `note` (`name` cannot be empty). A part linked to partbook is read-only
+        (409 `custom_part_linked`). Increases the draft version.
+      parameters:
+        - {$ref: "#/components/parameters/IfMatch"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/CustomPartUpdate"}
+      responses:
+        "200":
+          description: Updated (or unchanged).
+          headers:
+            ETag: {$ref: "#/components/headers/ETag"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CustomPart"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "409":
+          description: "Business conflict, `custom_part_linked`: the part is linked to partbook."
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ErrorResponse"}
+              examples:
+                custom_part_linked: {$ref: "#/components/examples/CustomPartLinked"}
+        "412": {$ref: "#/components/responses/TreeConflict"}
+        "413": {$ref: "#/components/responses/PayloadTooLarge"}
         "428": {$ref: "#/components/responses/PreconditionRequired"}
         "500": {$ref: "#/components/responses/InternalError"}
         "503": {$ref: "#/components/responses/ServiceUnavailable"}
@@ -941,6 +1212,16 @@ components:
       in: path
       required: true
       schema: {type: string}
+    LineId:
+      name: lineId
+      in: path
+      required: true
+      schema: {type: string}
+    CustomPartId:
+      name: customPartId
+      in: path
+      required: true
+      schema: {type: string}
     IfMatch:
       name: If-Match
       in: header
@@ -979,7 +1260,7 @@ components:
       enum: [private, internal, public]
     Scope:
       type: string
-      enum: ["numbering:view", "numbering:edit", "numbering:admin"]
+      enum: ["numbering:view", "numbering:edit", "numbering:admin", "bom:view", "bom:edit", "bom:release"]
     ItemType:
       type: string
       description: "`multibody` is a multi-instance part, the source that parts can be generated from."
@@ -1061,7 +1342,10 @@ components:
         scheme: {type: string, description: "Numbering scheme chosen at creation, for example `xxyy`."}
         myScopes:
           type: array
-          description: Scopes the caller holds; `["numbering:view"]` for anonymous callers.
+          description: |
+            Every scope the caller holds on the project, the `numbering:*` scopes first, then the
+            `bom:*` scopes. An editor has `["numbering:view", "numbering:edit", "bom:view", "bom:edit"]`;
+            anonymous callers get `["numbering:view", "bom:view"]`.
           items: {$ref: "#/components/schemas/Scope"}
         version: {type: integer, readOnly: true}
         createdAt: {type: string, format: date-time}
@@ -1254,6 +1538,151 @@ components:
         name: {$ref: "#/components/schemas/Name"}
         status: {$ref: "#/components/schemas/MaterialStatus"}
         sortOrder: {type: integer}
+    BomProblemCode:
+      type: string
+      description: |
+        A problem of the draft. `empty_bom`: the draft has no lines (also when the
+        project never wrote a BOM). `obsolete_reference`: a line whose assembly or
+        item child is obsolete; the line stays and keeps its quantity. `outside_subtree`:
+        a line whose item child is no longer below its assembly.
+      enum: [empty_bom, obsolete_reference, outside_subtree]
+    BomProblem:
+      type: object
+      required: [code, lineIds, itemIds]
+      properties:
+        code: {$ref: "#/components/schemas/BomProblemCode"}
+        lineIds:
+          type: array
+          description: The lines the problem is about.
+          items: {type: string}
+        itemIds:
+          type: array
+          description: The items the problem is about, without duplicates (the obsolete items; the children that left the subtree). Empty for `empty_bom`.
+          items: {type: string}
+    BomDraft:
+      type: object
+      required: [version, lineCount, problems]
+      properties:
+        version: {type: integer, description: "Draft version, 0 when nothing was ever written; the `ETag` is this number in quotes."}
+        lineCount: {type: integer, minimum: 0}
+        problems:
+          type: array
+          description: One entry per problem code that applies; empty when the draft has no problems.
+          items: {$ref: "#/components/schemas/BomProblem"}
+    BomChildKind:
+      type: string
+      enum: [item, partbook, custom]
+    BomLineParent:
+      type: object
+      description: Display data of the assembly of a line.
+      required: [partNumber, name, status]
+      properties:
+        partNumber: {type: string, examples: ["6083-23-A-0200"]}
+        name: {type: string}
+        status: {$ref: "#/components/schemas/ItemStatus"}
+    BomLineChild:
+      type: object
+      description: |
+        Display data of the child of a line; which properties are present depends on
+        `childKind`. `item`: `partNumber`, `name`, `type`, `status`. `custom`: `name`,
+        `brand`, `model`, `linked` (true once linked to partbook). `partbook`: reserved,
+        empty for now.
+      properties:
+        partNumber: {type: string}
+        name: {type: string}
+        type: {$ref: "#/components/schemas/ItemType"}
+        status: {$ref: "#/components/schemas/ItemStatus"}
+        brand: {type: string}
+        model: {type: string}
+        linked: {type: boolean}
+    BomLine:
+      type: object
+      required: [id, parentItemId, parent, childKind, childId, child, quantity, note, problems, version, createdAt, updatedAt]
+      properties:
+        id: {type: string}
+        parentItemId: {type: string, description: The assembly that uses the child.}
+        parent: {$ref: "#/components/schemas/BomLineParent"}
+        childKind: {$ref: "#/components/schemas/BomChildKind"}
+        childId: {type: string, description: "An item id, a partbook part id or a custom part id, by `childKind`."}
+        child: {$ref: "#/components/schemas/BomLineChild"}
+        quantity: {type: integer, minimum: 1, maximum: 9999}
+        note: {type: string, maxLength: 500}
+        problems:
+          type: array
+          description: Problems of this line (`obsolete_reference`, `outside_subtree`).
+          items: {$ref: "#/components/schemas/BomProblemCode"}
+        version: {type: integer, readOnly: true}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
+    BomLineList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/BomLine"}
+    BomLineCreate:
+      type: object
+      additionalProperties: false
+      required: [parentItemId, childKind, childId, quantity]
+      properties:
+        parentItemId: {type: string, description: An active assembly of the project.}
+        childKind: {$ref: "#/components/schemas/BomChildKind"}
+        childId: {type: string}
+        quantity: {type: integer, minimum: 1, maximum: 9999}
+        note: {type: string, maxLength: 500}
+    BomLineUpdate:
+      type: object
+      additionalProperties: false
+      properties:
+        quantity: {type: integer, minimum: 1, maximum: 9999}
+        note: {type: string, maxLength: 500}
+    CustomPart:
+      type: object
+      required: [id, name, brand, model, url, note, linkedPartbookId, version, createdAt, updatedAt]
+      properties:
+        id: {type: string}
+        name: {type: string, minLength: 1, maxLength: 200}
+        brand: {type: string, maxLength: 100}
+        model: {type: string, maxLength: 100}
+        url: {type: string, maxLength: 2000, description: Empty or an absolute http or https URL.}
+        note: {type: string, maxLength: 2000}
+        linkedPartbookId:
+          type: [string, "null"]
+          description: Set once the part is linked to partbook; a linked part is read-only.
+        createdBy:
+          allOf:
+            - $ref: "#/components/schemas/Actor"
+          description: Omitted for anonymous requests.
+        version: {type: integer, readOnly: true}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
+    CustomPartList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/CustomPart"}
+    CustomPartCreate:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 200}
+        brand: {type: string, maxLength: 100}
+        model: {type: string, maxLength: 100}
+        url: {type: string, maxLength: 2000, description: Empty or an absolute http or https URL.}
+        note: {type: string, maxLength: 2000}
+    CustomPartUpdate:
+      type: object
+      additionalProperties: false
+      properties:
+        name: {type: string, minLength: 1, maxLength: 200}
+        brand: {type: string, maxLength: 100, description: Empty string clears.}
+        model: {type: string, maxLength: 100, description: Empty string clears.}
+        url: {type: string, maxLength: 2000, description: Empty string clears.}
+        note: {type: string, maxLength: 2000, description: Empty string clears.}
     BindingSubjectType:
       type: string
       enum: [group, realm_role, client_role, user]
@@ -1334,7 +1763,8 @@ components:
             `if_match_required`, `internal_error`, `upstream_unavailable`.
             Business: `numbers_exhausted`, `invalid_parent`, `has_active_children`,
             `parent_obsolete`, `top_assembly_immutable`, `prefix_taken`, `key_taken`,
-            `binding_exists`, `material_exists`.
+            `binding_exists`, `material_exists`, `outside_subtree`, `line_exists`,
+            `custom_part_linked`, `bom_conflict`.
         message: {type: string, description: English fallback text; never contains internal details.}
         details:
           type: object
@@ -1343,12 +1773,41 @@ components:
             fields:
               type: array
               items: {$ref: "#/components/schemas/FieldError"}
+            lines:
+              type: array
+              description: "`bom_conflict` only: the BOM lines the move would break."
+              items: {$ref: "#/components/schemas/BomConflictLine"}
+    BomConflictLine:
+      type: object
+      required: [lineId, parentItemId, childItemId]
+      properties:
+        lineId: {type: string}
+        parentItemId: {type: string, description: The assembly that uses the item.}
+        childItemId: {type: string, description: "The used item, which would no longer be below the assembly."}
     ErrorResponse:
       type: object
       required: [error]
       properties:
         error: {$ref: "#/components/schemas/Error"}
   examples:
+    BomConflict:
+      summary: The move would break BOM lines.
+      value:
+        error:
+          code: bom_conflict
+          message: The move would leave bill of materials lines whose item is no longer below its assembly.
+          details:
+            lines:
+              - {lineId: 665f1c2e9a1b2c3d4e5f6071, parentItemId: 665f1c2e9a1b2c3d4e5f6001, childItemId: 665f1c2e9a1b2c3d4e5f6002}
+    OutsideSubtree:
+      summary: The item is not below the assembly.
+      value: {error: {code: outside_subtree, message: The item is not below the assembly in the item tree.}}
+    LineExists:
+      summary: The assembly already has a line for this child.
+      value: {error: {code: line_exists, message: The assembly already has a line for this item; change its quantity instead.}}
+    CustomPartLinked:
+      summary: The custom part is linked to partbook.
+      value: {error: {code: custom_part_linked, message: The custom part is linked to partbook and cannot be changed or used by new lines.}}
     NumbersExhausted:
       summary: The scheme has no number left.
       value: {error: {code: numbers_exhausted, message: No more numbers can be allocated under this parent.}}

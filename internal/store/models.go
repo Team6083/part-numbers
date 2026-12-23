@@ -67,7 +67,8 @@ type Project struct {
 	// SchemeState belongs to the numbering scheme; only scheme code reads or
 	// writes it.
 	SchemeState bson.M `bson:"schemeState" json:"-"`
-	// TreeVersion increases on every tree change.
+	// TreeVersion increases on every tree change, and when an item line is
+	// added to the BOM (so that it conflicts with concurrent tree changes).
 	TreeVersion int64 `bson:"treeVersion" json:"-"`
 	// Version is the ETag version of the project settings document.
 	Version   int64     `bson:"version" json:"version"`
@@ -144,4 +145,55 @@ type User struct {
 	Email       string    `bson:"email" json:"email"`
 	Name        string    `bson:"name" json:"name"`
 	FirstSeenAt time.Time `bson:"firstSeenAt" json:"firstSeenAt"`
+}
+
+// BOM line child kinds.
+const (
+	ChildItem     = "item"
+	ChildPartbook = "partbook"
+	ChildCustom   = "custom"
+)
+
+// BOMDraft is the one editable bill of materials of a project, created by the
+// first write to it. Version increases on every write to anything in the
+// draft (lines, custom parts), in the same transaction as the write.
+type BOMDraft struct {
+	ID            string    `bson:"_id" json:"id"`
+	ProjectID     string    `bson:"projectId" json:"projectId"`
+	Version       int64     `bson:"version" json:"version"`
+	NextReleaseNo int       `bson:"nextReleaseNo" json:"nextReleaseNo"`
+	CreatedAt     time.Time `bson:"createdAt" json:"createdAt"`
+	UpdatedAt     time.Time `bson:"updatedAt" json:"updatedAt"`
+}
+
+// BOMLine says that assembly ParentItemID uses Quantity of the child. ChildID
+// is an item id, a partbook part id or a custom part id, by ChildKind.
+type BOMLine struct {
+	ID           string    `bson:"_id" json:"id"`
+	ProjectID    string    `bson:"projectId" json:"projectId"`
+	ParentItemID string    `bson:"parentItemId" json:"parentItemId"`
+	ChildKind    string    `bson:"childKind" json:"childKind"`
+	ChildID      string    `bson:"childId" json:"childId"`
+	Quantity     int       `bson:"quantity" json:"quantity"`
+	Note         string    `bson:"note" json:"note"`
+	Version      int64     `bson:"version" json:"version"`
+	CreatedAt    time.Time `bson:"createdAt" json:"createdAt"`
+	UpdatedAt    time.Time `bson:"updatedAt" json:"updatedAt"`
+}
+
+// CustomPart is a purchased part of one project that is not (yet) in
+// partbook. Once LinkedPartbookID is set it is read-only.
+type CustomPart struct {
+	ID               string    `bson:"_id" json:"id"`
+	ProjectID        string    `bson:"projectId" json:"projectId"`
+	Name             string    `bson:"name" json:"name"`
+	Brand            string    `bson:"brand" json:"brand"`
+	Model            string    `bson:"model" json:"model"`
+	URL              string    `bson:"url" json:"url"`
+	Note             string    `bson:"note" json:"note"`
+	LinkedPartbookID *string   `bson:"linkedPartbookId" json:"linkedPartbookId"`
+	CreatedBy        Actor     `bson:"createdBy" json:"createdBy"`
+	Version          int64     `bson:"version" json:"version"`
+	CreatedAt        time.Time `bson:"createdAt" json:"createdAt"`
+	UpdatedAt        time.Time `bson:"updatedAt" json:"updatedAt"`
 }
