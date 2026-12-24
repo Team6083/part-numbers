@@ -33,12 +33,18 @@ const (
 	maxSearchQuery = 200
 )
 
-// partbookError maps a failure of the partbook client to the answer: 504 when
-// partbook did not answer in time, 503 for everything else. It is the one
-// place that decides these codes. ErrNotFound must be handled by the caller.
+// partbookError maps a failure of the partbook client to the answer: 500 when
+// partbook refused what this service sent, 504 when it did not answer in time,
+// 503 for everything else. It is the one place that decides these codes.
+// ErrNotFound must be handled by the caller.
 func (a *App) partbookError(ctx context.Context, err error) error {
 	if errors.Is(err, partbook.ErrNotConfigured) {
 		return httpx.UpstreamUnavailable("Partbook is not configured.")
+	}
+	if errors.Is(err, partbook.ErrRejected) {
+		a.Logger.LogAttrs(ctx, slog.LevelError, "partbook rejected our request",
+			slog.String("error", err.Error()), slog.String("request_id", httpx.RequestID(ctx)))
+		return httpx.Internal()
 	}
 	a.Logger.LogAttrs(ctx, slog.LevelWarn, "partbook request failed",
 		slog.String("error", err.Error()), slog.String("request_id", httpx.RequestID(ctx)))
@@ -80,7 +86,8 @@ func (a *App) cachePart(ctx context.Context, id string, memo *partbook.Memo) (ca
 }
 
 func isPartbookError(err error) bool {
-	return errors.Is(err, partbook.ErrUnavailable) || errors.Is(err, partbook.ErrTimeout)
+	return errors.Is(err, partbook.ErrUnavailable) || errors.Is(err, partbook.ErrTimeout) ||
+		errors.Is(err, partbook.ErrRejected)
 }
 
 // checkPartbookChild confirms that the partbook part a request wants to use

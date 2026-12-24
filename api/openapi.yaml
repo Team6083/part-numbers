@@ -674,7 +674,20 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/BomLine"}
-        "400": {$ref: "#/components/responses/BadRequest"}
+        "400":
+          description: |
+            `invalid_request`: validation failed, see `details.fields`. An id partbook does not
+            have is reported on `childId` with code `not_found`.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ErrorResponse"}
+              example:
+                error:
+                  code: invalid_request
+                  message: Invalid request.
+                  details:
+                    fields:
+                      - {field: childId, code: not_found, message: Part not found in partbook.}
         "401": {$ref: "#/components/responses/Unauthenticated"}
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/NotFound"}
@@ -889,7 +902,20 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/CustomPartLinkResult"}
-        "400": {$ref: "#/components/responses/BadRequest"}
+        "400":
+          description: |
+            `invalid_request`: validation failed, see `details.fields`. An id partbook does not
+            have is reported on `partbookId` with code `not_found`.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ErrorResponse"}
+              example:
+                error:
+                  code: invalid_request
+                  message: Invalid request.
+                  details:
+                    fields:
+                      - {field: partbookId, code: not_found, message: Part not found in partbook.}
         "401": {$ref: "#/components/responses/Unauthenticated"}
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/NotFound"}
@@ -1192,7 +1218,20 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/SpareRule"}
-        "400": {$ref: "#/components/responses/BadRequest"}
+        "400":
+          description: |
+            `invalid_request`: validation failed, see `details.fields`. An id partbook does not
+            have is reported on `targetId` with code `not_found`.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ErrorResponse"}
+              example:
+                error:
+                  code: invalid_request
+                  message: Invalid request.
+                  details:
+                    fields:
+                      - {field: targetId, code: not_found, message: Category not found in partbook.}
         "401": {$ref: "#/components/responses/Unauthenticated"}
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/NotFound"}
@@ -2807,7 +2846,7 @@ components:
           schema: {$ref: "#/components/schemas/ErrorResponse"}
           example: {error: {code: if_match_required, message: The If-Match header is required.}}
     InternalError:
-      description: "`internal_error`: no internal details are returned."
+      description: "`internal_error`: no internal details are returned. Also the answer of an operation using partbook when partbook rejects the request the service sent (its 400)."
       content:
         application/json:
           schema: {$ref: "#/components/schemas/ErrorResponse"}

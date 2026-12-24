@@ -27,7 +27,7 @@ Formats:
 | `OIDC_GROUPS_CLAIM` | `groups` | no | claim name | Token claim holding group paths, used for group bindings. The Keycloak mapper must emit full paths (for example `/6083/mech`). |
 | `ALLOWED_ROLES` | unset (no restriction) | no | role list | Roles that may use the service. Callers matching `ADMIN_ROLES` always pass. Others get 403 `missing_role`. |
 | `ADMIN_ROLES` | none | yes | role list with at least one entry | Server administrators: all permissions everywhere, including creating orgs and changing prefixes. |
-| `PARTBOOK_BASE_URL` | unset (partbook off) | no | `http(s)` URL without credentials, query or fragment | Root of the partbook API, for example `https://partbook.example.org/api/v1`. Unset: everything that needs partbook returns 503 `upstream_unavailable`; the rest of the service works. |
+| `PARTBOOK_BASE_URL` | unset (partbook off) | no | `http(s)` URL without credentials, query or fragment | Root URL of the partbook service, for example `https://partbook.example.org`. The service adds `/api/v1` itself; a value ending in `/api/v1` stops startup. Unset: everything that needs partbook returns 503 `upstream_unavailable`; the rest of the service works. |
 | `OIDC_SERVICE_CLIENT_ID` | none | when `PARTBOOK_BASE_URL` is set | string | Client id of the service account this service uses for every call to another service (today: partbook). |
 | `OIDC_SERVICE_CLIENT_SECRET` | none | when `PARTBOOK_BASE_URL` is set | string, secret | Its client secret. The `starting` log line prints only `set` or `unset`. |
 | `PARTBOOK_TIMEOUT` | `5s` | no | positive duration | Limit of each call to partbook (and to the token endpoint). A partbook call that exceeds it returns 504 `upstream_timeout`. |
@@ -46,5 +46,10 @@ Formats:
   not adding variables.
 * The service gets partbook tokens with the client credentials grant at the
   `token_endpoint` of `OIDC_ISSUER`, on first use and again 30 seconds before
-  they expire. `/readyz` does not check partbook.
+  they expire (or after partbook answers 401). It authenticates with
+  `client_secret_basic`. `/readyz` does not check partbook.
+* Calls to partbook and to the token endpoint carry the `X-Request-ID` of the
+  request being served.
+* Failed calls are not retried. A 400 from partbook means this service sent a
+  bad request: the answer is 500 `internal_error` and it is logged as an error.
 * Keycloak setup is described in [keycloak.md](keycloak.md).

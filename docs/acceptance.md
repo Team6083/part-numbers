@@ -119,6 +119,12 @@ Run: `go test -race -count=1 ./...` (needs Docker; MongoDB is started with testc
 | A part partbook answers 404 for at release time is marked `missing` and listed in the release's `warnings` | `TestBOMReleasePartbook` |
 | Without `PARTBOOK_BASE_URL` the service starts and partbook operations return 503; with it but without `OIDC_SERVICE_CLIENT_ID` startup fails | `TestBOMPartbookNotConfigured`, `TestBOMPartbookLinesUnavailable` (`bom_test.go`), `TestPartbookSettings` (`internal/config/config_test.go`), `TestPartbookWithoutClientIDExitsOne` (`cmd/part-numbers/main_test.go`) |
 | The service token is requested with client credentials, cached until 30 s before expiry, shared by concurrent callers and never logged | `TestTokenIsCachedAndRefetched`, `TestConcurrentCallersShareOneTokenFetch`, `TestTokenFailureIsNotCached` (`client_test.go`), `TestBOMPartbookTokenFailure` |
+| The token request authenticates with `client_secret_basic` (form encoded); the body carries no credentials | `TestTokenRequestUsesBasicAuthOnly`, `TestFetchPart` (`client_test.go`) |
+| A 400 from partbook returns 500 `internal_error`, logged as an error without token or search text | `TestBOMPartbookRejectedRequest`, `TestErrors` (`client_test.go`) |
+| A user-supplied id partbook answers `not_found` for returns 400 with field code `not_found`: `childId` (new line), `partbookId` (link), `targetId` (category rule) | `TestBOMPartbookLines`, `TestBOMLinkCustomPart`, `TestBOMPartbookCategoryRules` |
+| Calls to partbook carry the `X-Request-ID` of the request being served | `TestBOMPartbookForwardsRequestID` |
+| A 401 from partbook drops the cached token; the request is not retried | `TestUnauthorizedDropsToken` |
+| `PARTBOOK_BASE_URL` is the root URL; a trailing slash is allowed and a value ending in `/api/v1` stops startup | `TestPartbookBaseURLIsTheRoot` (`config_test.go`), `TestBaseURLTrailingSlash` (`client_test.go`) |
 | Search needs `bom:edit` on some project (403 otherwise, 401 anonymous) and does not write the cache | `TestBOMPartbookSearch` |
 
 ## BOM releases

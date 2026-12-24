@@ -110,6 +110,8 @@ func Load(getenv func(string) string) (*Config, error) {
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" ||
 			u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
 			l.fail("PARTBOOK_BASE_URL must be an http(s) URL without credentials, query or fragment")
+		} else if strings.HasSuffix(strings.TrimRight(u.Path, "/"), "/api/v1") {
+			l.fail("PARTBOOK_BASE_URL must be the root URL of partbook, without /api/v1")
 		}
 		if c.ServiceClientID == "" {
 			l.fail("OIDC_SERVICE_CLIENT_ID is required when PARTBOOK_BASE_URL is set")

@@ -174,6 +174,68 @@ func TestBOMPartbookLineLocalChecksFirst(t *testing.T) {
 	w.wantDraftVersion("6083", "23", 1)
 }
 
+func TestBOMPartbookRejectedRequest(t *testing.T) {
+	w, tr := newPartbookWorld(t, nil)
+	w.mkLine("6083", "23", tr.a200, "partbook", pbA, 1)
+	cp, _ := w.mkCustom("6083", "23", m{"name": "Screw"})
+	_, tag := w.draft("6083", "23")
+	w.env.Partbook.Fail(400)
+	for _, r := range []*apitest.Resp{
+		w.addLine("6083", "23", lineBody(tr.a400, "partbook", pbB, 1)),
+		w.link(str(cp["id"]), `"1"`, pbB),
+		w.refresh(w.admin),
+		w.search(w.admin, "?q=typed-by-user"),
+		w.do("POST", bomPath("6083", "23")+"/spare-rules", w.admin, ruleBody("partbookCategory", catBearing, 1, 0, 0)),
+		w.do("POST", bomPath("6083", "23")+"/releases", w.admin, m{}, apitest.IfMatch(tag)),
+	} {
+		w.code(r, 500, "internal_error")
+	}
+	if _, after := w.draft("6083", "23"); after != tag {
+		t.Fatal("a failed operation changed the draft")
+	}
+	var logged []string
+	for _, l := range strings.Split(w.env.Logs.String(), "\n") {
+		if strings.Contains(l, "partbook rejected our request") {
+			logged = append(logged, l)
+		}
+	}
+	all := strings.Join(logged, "\n")
+	if len(logged) != 6 || !strings.Contains(logged[0], `"level":"ERROR"`) ||
+		!strings.Contains(all, "GET /api/v1/parts/"+pbB+": status 400") {
+		t.Fatalf("%d lines: %s", len(logged), all)
+	}
+	if strings.Contains(all, "eyJ") || strings.Contains(all, "typed-by-user") {
+		t.Fatalf("leak: %s", all)
+	}
+}
+
+func TestBOMPartbookForwardsRequestID(t *testing.T) {
+	w, tr := newPartbookWorld(t, nil)
+	check := func(from int, id string) int {
+		t.Helper()
+		ids := w.env.Partbook.RequestIDs()
+		if id == "" || len(ids) <= from {
+			t.Fatalf("id %q, %d calls after %d", id, len(ids), from)
+		}
+		for _, got := range ids[from:] {
+			if got != id {
+				t.Fatalf("partbook got request id %q, want %q", got, id)
+			}
+		}
+		return len(ids)
+	}
+	// The caller's id, also on the token request it causes.
+	w.status(w.do("POST", bomPath("6083", "23")+"/lines", w.admin, lineBody(tr.a200, "partbook", pbA, 1),
+		apitest.Header("X-Request-ID", "caller-id-1")), 201)
+	n := check(0, "caller-id-1")
+	if got := w.env.Issuer.TokenRequestID(); got != "caller-id-1" {
+		t.Fatalf("token request id %q", got)
+	}
+	// An id the service made itself.
+	r := w.status(w.search(w.admin, "?q=bear"), 200)
+	check(n, r.Header.Get("X-Request-ID"))
+}
+
 func TestBOMPartbookTokenFailure(t *testing.T) {
 	w, tr := newPartbookWorld(t, nil)
 	w.env.Issuer.SetTokenFail(true)

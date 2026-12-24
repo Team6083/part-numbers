@@ -22,7 +22,7 @@ const PartbookAudience = "partbook-api"
 // The service account the issuer's token endpoint knows.
 const (
 	ServiceClientID     = "part-numbers-svc"
-	ServiceClientSecret = "test-client-secret"
+	ServiceClientSecret = "test-client:secret +%" // only works when form encoded
 )
 
 // FakePart is a part of the fake partbook.
@@ -40,7 +40,7 @@ type FakeManufacturerPart struct {
 // Partbook is an in-process stand-in for the partbook API. It accepts only
 // bearer tokens of the issuer whose audience is PartbookAudience.
 type Partbook struct {
-	// URL is the base URL to configure, ending in /api/v1.
+	// URL is the base URL to configure: the root, without /api/v1.
 	URL string
 
 	issuer *Issuer
@@ -53,6 +53,7 @@ type Partbook struct {
 	status     int // != 0 answers every request with this status
 	delay      time.Duration
 	calls      map[string]int
+	requestIDs []string
 }
 
 // NewPartbook starts a fake partbook trusting issuer.
@@ -70,7 +71,7 @@ func NewPartbook(tb testing.TB, issuer *Issuer) *Partbook {
 	mux.HandleFunc("GET /api/v1/companies/{id}", p.getCompany)
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) { fakeError(w, 404, "not_found") })
 	srv := httptest.NewServer(p.gate(mux))
-	p.URL = srv.URL + "/api/v1"
+	p.URL = srv.URL
 	tb.Cleanup(srv.Close)
 	return p
 }
@@ -125,6 +126,13 @@ func (p *Partbook) Calls(path string) int {
 	return p.calls[path]
 }
 
+// RequestIDs lists the X-Request-ID of every request received, in order.
+func (p *Partbook) RequestIDs() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Clone(p.requestIDs)
+}
+
 func fakeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
@@ -156,6 +164,9 @@ func (p *Partbook) authorized(r *http.Request) bool {
 
 func (p *Partbook) gate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p.mu.Lock()
+		p.requestIDs = append(p.requestIDs, r.Header.Get("X-Request-ID"))
+		p.mu.Unlock()
 		if !p.authorized(r) {
 			fakeError(w, 401, "unauthenticated")
 			return

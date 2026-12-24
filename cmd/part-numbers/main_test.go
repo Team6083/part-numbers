@@ -55,7 +55,7 @@ func TestPartbookWithoutClientIDExitsOne(t *testing.T) {
 		"OIDC_ISSUER=https://idp.example.test/realms/x",
 		"OIDC_AUDIENCE=part-numbers-api",
 		"ADMIN_ROLES=pn-admin",
-		"PARTBOOK_BASE_URL=https://partbook.example.test/api/v1",
+		"PARTBOOK_BASE_URL=https://partbook.example.test",
 		"OIDC_SERVICE_CLIENT_SECRET=x",
 	)
 	if code != 1 || !strings.Contains(stderr, "OIDC_SERVICE_CLIENT_ID") {

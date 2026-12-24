@@ -1,11 +1,13 @@
 // Package partbook reads purchased-part data from the partbook service with
 // this service's own service account. It only ever reads.
 //
-// Every failure is one of three kinds, told apart with errors.Is: ErrNotFound
-// (partbook says the object does not exist), ErrTimeout (partbook did not
-// answer in time) and ErrUnavailable (everything else, including a partbook
-// that is not configured and a token that cannot be obtained). Nothing is
-// retried.
+// Every failure is one of four kinds, told apart with errors.Is: ErrNotFound
+// (partbook says the object does not exist), ErrRejected (partbook says the
+// request this service sent is wrong), ErrTimeout (partbook did not answer in
+// time) and ErrUnavailable (everything else, including a partbook that is not
+// configured and a token that cannot be obtained). Nothing is retried.
+//
+// Calls carry the X-Request-ID of the incoming request found in their context.
 package partbook
 
 import (
@@ -19,6 +21,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/team6083/part-numbers/internal/httpx"
 )
 
 var (
@@ -26,6 +30,8 @@ var (
 	ErrUnavailable = errors.New("partbook unavailable")
 	// ErrTimeout: a call to partbook took longer than the configured limit.
 	ErrTimeout = errors.New("partbook timeout")
+	// ErrRejected: partbook answered 400, so this service sent a bad request.
+	ErrRejected = errors.New("partbook rejected the request")
 	// ErrNotFound: partbook answered 404 not_found.
 	ErrNotFound = errors.New("partbook object not found")
 	// ErrNotConfigured is the ErrUnavailable of a client without a base URL.
@@ -35,6 +41,8 @@ var (
 const (
 	// DefaultTimeout limits one call when Options.Timeout is zero.
 	DefaultTimeout = 5 * time.Second
+	// apiPath is where partbook's API is below its root.
+	apiPath = "/api/v1"
 	// maxBody bounds a partbook answer; the manufacturer-part list of a part
 	// is not paginated and part pages carry every parameter.
 	maxBody = 8 << 20
@@ -42,8 +50,9 @@ const (
 
 // Options configure a Client.
 type Options struct {
-	// BaseURL is the root of the partbook API (…/api/v1). Empty makes every
-	// call fail with ErrNotConfigured.
+	// BaseURL is the root URL of the partbook service, without the API path;
+	// the client adds that itself. Empty makes every call fail with
+	// ErrNotConfigured.
 	BaseURL string
 	// Issuer is the OIDC issuer whose token endpoint issues the service
 	// account's tokens.
@@ -92,7 +101,7 @@ func New(o Options) *Client {
 // Configured reports whether a base URL is set.
 func (c *Client) Configured() bool { return c.base != "" }
 
-// get reads base+path into dst.
+// get reads the API resource path (such as "/parts") into dst.
 func (c *Client) get(ctx context.Context, path string, dst any) error {
 	if !c.Configured() {
 		return ErrNotConfigured
@@ -103,21 +112,30 @@ func (c *Client) get(ctx context.Context, path string, dst any) error {
 	}
 	cctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(cctx, http.MethodGet, c.base+path, nil)
+	req, err := http.NewRequestWithContext(cctx, http.MethodGet, c.base+apiPath+path, nil)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Authorization", "Bearer "+token)
+	setRequestID(req)
+	// Errors name the path without the query, which holds what the user
+	// typed, so that it does not reach the logs.
+	logPath, _, _ := strings.Cut(apiPath+path, "?")
 	// classify tells a call that ran out of time from any other failure.
 	classify := func(err error) error {
 		if ctx.Err() == nil && errors.Is(cctx.Err(), context.DeadlineExceeded) {
-			return fmt.Errorf("%w: GET %s: %w", ErrTimeout, path, err)
+			return fmt.Errorf("%w: GET %s: %w", ErrTimeout, logPath, err)
 		}
-		return fmt.Errorf("%w: GET %s: %w", ErrUnavailable, path, err)
+		return fmt.Errorf("%w: GET %s: %w", ErrUnavailable, logPath, err)
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
+		// A *url.Error repeats the full URL, query included.
+		var uerr *url.Error
+		if errors.As(err, &uerr) {
+			err = uerr.Err
+		}
 		return classify(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
@@ -127,6 +145,8 @@ func (c *Client) get(ctx context.Context, path string, dst any) error {
 			return classify(err)
 		}
 		return nil
+	case http.StatusBadRequest:
+		return fmt.Errorf("%w: GET %s: status %d", ErrRejected, logPath, resp.StatusCode)
 	case http.StatusNotFound:
 		// Only partbook's own error envelope means the object is gone; a bare
 		// 404 from a proxy or a wrong base URL must not.
@@ -136,12 +156,19 @@ func (c *Client) get(ctx context.Context, path string, dst any) error {
 			} `json:"error"`
 		}
 		if json.NewDecoder(io.LimitReader(resp.Body, maxBody)).Decode(&body) == nil && body.Error.Code == "not_found" {
-			return fmt.Errorf("%w: GET %s", ErrNotFound, path)
+			return fmt.Errorf("%w: GET %s", ErrNotFound, logPath)
 		}
 	case http.StatusUnauthorized:
 		c.tokens.forget(token)
 	}
 	return classify(fmt.Errorf("status %d", resp.StatusCode))
+}
+
+// setRequestID forwards the id of the request being served, if there is one.
+func setRequestID(req *http.Request) {
+	if id := httpx.RequestID(req.Context()); id != "" {
+		req.Header.Set("X-Request-ID", id)
+	}
 }
 
 // Part is what this service keeps about a partbook part.

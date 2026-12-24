@@ -157,7 +157,7 @@ func TestPartbookSettings(t *testing.T) {
 		t.Fatalf("%v %+v", err, c)
 	}
 	m := valid()
-	m["PARTBOOK_BASE_URL"] = "https://partbook.example.com/api/v1"
+	m["PARTBOOK_BASE_URL"] = "https://partbook.example.com"
 	m["OIDC_SERVICE_CLIENT_SECRET"] = "hush-hush"
 	if _, err := Load(env(m)); err == nil || !strings.Contains(err.Error(), "OIDC_SERVICE_CLIENT_ID is required") ||
 		strings.Contains(err.Error(), "hush-hush") {
@@ -182,6 +182,24 @@ func TestPartbookSettings(t *testing.T) {
 	c, err = Load(env(valid()))
 	if err != nil || !strings.Contains(attrs(c), "OIDC_SERVICE_CLIENT_SECRET=unset") {
 		t.Fatalf("%v", err)
+	}
+}
+
+func TestPartbookBaseURLIsTheRoot(t *testing.T) {
+	m := valid()
+	m["OIDC_SERVICE_CLIENT_ID"] = "part-numbers-svc"
+	m["OIDC_SERVICE_CLIENT_SECRET"] = "x"
+	for _, u := range []string{"https://p.example.com/", "http://p.example.com:8080/partbook"} {
+		m["PARTBOOK_BASE_URL"] = u
+		if _, err := Load(env(m)); err != nil {
+			t.Errorf("%s: %v", u, err)
+		}
+	}
+	for _, u := range []string{"https://p.example.com/api/v1", "https://p.example.com/partbook/api/v1/"} {
+		m["PARTBOOK_BASE_URL"] = u
+		if _, err := Load(env(m)); err == nil || !strings.Contains(err.Error(), "without /api/v1") {
+			t.Errorf("%s: %v", u, err)
+		}
 	}
 }
 

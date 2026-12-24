@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -34,6 +35,8 @@ type Issuer struct {
 	tokenFail bool
 	tokenTTL  time.Duration
 	tokenHit  atomic.Int64
+	// tokenRequestID is the X-Request-ID of the last token request.
+	tokenRequestID string
 }
 
 type signingKey struct {
@@ -106,19 +109,36 @@ func (i *Issuer) isDown() bool {
 	return i.down
 }
 
+// serviceBasicAuth checks client_secret_basic: the service account in the
+// Authorization header, id and secret form encoded.
+func serviceBasicAuth(r *http.Request) bool {
+	user, pass, ok := r.BasicAuth()
+	if !ok {
+		return false
+	}
+	id, err := url.QueryUnescape(user)
+	if err != nil || id != ServiceClientID {
+		return false
+	}
+	secret, err := url.QueryUnescape(pass)
+	return err == nil && secret == ServiceClientSecret
+}
+
 // serveToken is the client credentials grant for the one service account
-// (ServiceClientID); its tokens have the audience PartbookAudience.
+// (ServiceClientID), authenticated with client_secret_basic only; its tokens
+// have the audience PartbookAudience.
 func (i *Issuer) serveToken(tb testing.TB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		i.tokenHit.Add(1)
 		i.mu.Lock()
 		fail, ttl := i.down || i.tokenFail, i.tokenTTL
+		i.tokenRequestID = r.Header.Get("X-Request-ID")
 		i.mu.Unlock()
 		switch {
 		case fail:
 			http.Error(w, "down", http.StatusInternalServerError)
-		case r.PostFormValue("grant_type") != "client_credentials" || r.PostFormValue("client_id") != ServiceClientID ||
-			r.PostFormValue("client_secret") != ServiceClientSecret:
+		case !serviceBasicAuth(r) || r.PostFormValue("grant_type") != "client_credentials" ||
+			r.PostForm.Has("client_id") || r.PostForm.Has("client_secret"):
 			http.Error(w, "invalid_client", http.StatusUnauthorized)
 		default:
 			t := i.Token("service-account-" + ServiceClientID)
@@ -147,6 +167,13 @@ func (i *Issuer) SetTokenTTL(d time.Duration) {
 
 // TokenRequests counts requests to the token endpoint.
 func (i *Issuer) TokenRequests() int64 { return i.tokenHit.Load() }
+
+// TokenRequestID is the X-Request-ID of the last token request.
+func (i *Issuer) TokenRequestID() string {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return i.tokenRequestID
+}
 
 // DiscoveryFetches and JWKSFetches count requests to the two endpoints.
 func (i *Issuer) DiscoveryFetches() int64 { return i.hits.Load() }

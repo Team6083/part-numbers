@@ -118,11 +118,7 @@ func (s *tokenSource) fetch(ctx context.Context) (string, time.Time, error) {
 	if err != nil {
 		return "", time.Time{}, err
 	}
-	form := url.Values{
-		"grant_type":    {"client_credentials"},
-		"client_id":     {s.clientID},
-		"client_secret": {s.secret},
-	}
+	form := url.Values{"grant_type": {"client_credentials"}}
 	var res struct {
 		AccessToken string `json:"access_token"`
 		ExpiresIn   int64  `json:"expires_in"`
@@ -151,7 +147,11 @@ func (s *tokenSource) do(ctx context.Context, method, u string, form url.Values,
 	req.Header.Set("Accept", "application/json")
 	if form != nil {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		// client_secret_basic: both are form encoded before the base64
+		// (RFC 6749 section 2.3.1).
+		req.SetBasicAuth(url.QueryEscape(s.clientID), url.QueryEscape(s.secret))
 	}
+	setRequestID(req)
 	resp, err := s.http.Do(req)
 	if err != nil {
 		return err
