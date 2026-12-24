@@ -34,7 +34,9 @@ type Issuer struct {
 
 	tokenFail bool
 	tokenTTL  time.Duration
-	tokenHit  atomic.Int64
+	// tokenDelay holds back every answer of the token endpoint.
+	tokenDelay time.Duration
+	tokenHit   atomic.Int64
 	// tokenRequestID is the X-Request-ID of the last token request.
 	tokenRequestID string
 }
@@ -131,9 +133,18 @@ func (i *Issuer) serveToken(tb testing.TB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		i.tokenHit.Add(1)
 		i.mu.Lock()
-		fail, ttl := i.down || i.tokenFail, i.tokenTTL
+		fail, ttl, delay := i.down || i.tokenFail, i.tokenTTL, i.tokenDelay
 		i.tokenRequestID = r.Header.Get("X-Request-ID")
 		i.mu.Unlock()
+		if delay > 0 {
+			// With the body read, the server notices a caller that gives up.
+			_ = r.ParseForm()
+			select {
+			case <-time.After(delay):
+			case <-r.Context().Done():
+				return
+			}
+		}
 		switch {
 		case fail:
 			http.Error(w, "down", http.StatusInternalServerError)
@@ -155,6 +166,13 @@ func (i *Issuer) serveToken(tb testing.TB) http.HandlerFunc {
 func (i *Issuer) SetTokenFail(fail bool) {
 	i.mu.Lock()
 	i.tokenFail = fail
+	i.mu.Unlock()
+}
+
+// SetTokenDelay delays every answer of the token endpoint by d.
+func (i *Issuer) SetTokenDelay(d time.Duration) {
+	i.mu.Lock()
+	i.tokenDelay = d
 	i.mu.Unlock()
 }
 

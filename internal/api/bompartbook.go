@@ -19,12 +19,13 @@ import (
 )
 
 // This file holds everything that reads partbook: the cache, the checks of
-// new references, the refresh and the search.
+// new references, the refresh, the search and the category list.
 
 func init() {
 	register(func(mux *httpx.Mux, a *App) {
 		mux.HandleFunc("POST "+bomPath+"/partbook-refresh", a.handle(a.refreshPartbook))
 		mux.HandleFunc("GET "+apiPrefix+"/partbook/parts", a.handle(a.searchPartbook))
+		mux.HandleFunc("GET "+apiPrefix+"/partbook/categories", a.handle(a.listPartbookCategories))
 	})
 }
 
@@ -245,6 +246,31 @@ func (a *App) searchPartbook(w http.ResponseWriter, r *http.Request) error {
 	out := make([]partbookHitView, len(hits))
 	for i, h := range hits {
 		out[i] = partbookHitView{PartbookID: h.ID, Name: h.Name, CategoryID: h.CategoryID, Status: h.Status}
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": out})
+	return nil
+}
+
+type partbookCategoryView struct {
+	ID       string  `json:"id"`
+	Name     string  `json:"name"`
+	ParentID *string `json:"parentId"`
+}
+
+// listPartbookCategories passes partbook's category list on to any signed-in
+// caller; it needs no role on a project. It does not write the cache.
+func (a *App) listPartbookCategories(w http.ResponseWriter, r *http.Request) error {
+	if _, err := a.Principal(r, false); err != nil {
+		return err
+	}
+	ctx := r.Context()
+	cats, err := a.Partbook.ListCategories(ctx)
+	if err != nil {
+		return a.partbookError(ctx, err)
+	}
+	out := make([]partbookCategoryView, len(cats))
+	for i, c := range cats {
+		out[i] = partbookCategoryView(c)
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": out})
 	return nil

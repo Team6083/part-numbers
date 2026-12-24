@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"slices"
 	"strings"
@@ -87,6 +88,48 @@ func TestSearch(t *testing.T) {
 	if err != nil || len(hits) != 1 || hits[0].ID != partA || hits[0].CategoryID != catSub {
 		t.Fatalf("%v %+v", err, hits)
 	}
+}
+
+func TestListCategories(t *testing.T) {
+	e := newEnv(t)
+	e.pb.NameCategory(catTop, "Bearings")
+	e.pb.NameCategory(catSub, "Angular bearings")
+	c := e.client()
+	cats, err := c.ListCategories(t.Context())
+	if err != nil || len(cats) != 2 || cats[0].ID != catSub || cats[0].Name != "Angular bearings" ||
+		cats[0].ParentID == nil || *cats[0].ParentID != catTop || cats[1].ID != catTop || cats[1].ParentID != nil {
+		t.Fatalf("%v %+v", err, cats)
+	}
+	e.pb.Fail(404)
+	if _, err := c.ListCategories(t.Context()); !errors.Is(err, partbook.ErrUnavailable) || errors.Is(err, partbook.ErrNotFound) {
+		t.Fatalf("404: %v", err)
+	}
+	// A 404 without partbook's error body.
+	bare := e.client(func(o *partbook.Options) { o.BaseURL = e.iss.URL })
+	if _, err := bare.ListCategories(t.Context()); !errors.Is(err, partbook.ErrUnavailable) || errors.Is(err, partbook.ErrNotFound) {
+		t.Fatalf("bare 404: %v", err)
+	}
+}
+
+// A silent identity provider is a timeout, whether it is discovery or the
+// token endpoint that does not answer.
+func TestTokenTimeout(t *testing.T) {
+	e := newEnv(t)
+	release := make(chan struct{})
+	hang := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-release }))
+	t.Cleanup(hang.Close)
+	t.Cleanup(func() { close(release) }) // runs before Close, which waits for handlers
+	want := func(c *partbook.Client) {
+		t.Helper()
+		_, err := c.ListCategories(t.Context())
+		if !errors.Is(err, partbook.ErrTimeout) || errors.Is(err, partbook.ErrUnavailable) {
+			t.Fatalf("err = %v", err)
+		}
+	}
+	short := func(o *partbook.Options) { o.Timeout = 500 * time.Millisecond }
+	want(e.client(short, func(o *partbook.Options) { o.Issuer = hang.URL }))
+	e.iss.SetTokenDelay(2 * time.Second)
+	want(e.client(short))
 }
 
 func TestBaseURLTrailingSlash(t *testing.T) {

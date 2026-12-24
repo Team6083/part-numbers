@@ -3,6 +3,7 @@ package testutil
 import (
 	"cmp"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -48,6 +49,7 @@ type Partbook struct {
 	mu         sync.Mutex
 	parts      map[string]FakePart
 	categories map[string][]string // id -> ancestor ids
+	catNames   map[string]string   // id -> name, where not the id itself
 	mps        map[string][]FakeManufacturerPart
 	companies  map[string]string
 	status     int // != 0 answers every request with this status
@@ -61,12 +63,14 @@ func NewPartbook(tb testing.TB, issuer *Issuer) *Partbook {
 	tb.Helper()
 	p := &Partbook{
 		issuer: issuer, parts: map[string]FakePart{}, categories: map[string][]string{},
-		mps: map[string][]FakeManufacturerPart{}, companies: map[string]string{}, calls: map[string]int{},
+		catNames: map[string]string{},
+		mps:      map[string][]FakeManufacturerPart{}, companies: map[string]string{}, calls: map[string]int{},
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/parts", p.listParts)
 	mux.HandleFunc("GET /api/v1/parts/{id}", p.getPart)
 	mux.HandleFunc("GET /api/v1/parts/{id}/manufacturer-parts", p.getManufacturerParts)
+	mux.HandleFunc("GET /api/v1/categories", p.listCategories)
 	mux.HandleFunc("GET /api/v1/categories/{id}", p.getCategory)
 	mux.HandleFunc("GET /api/v1/companies/{id}", p.getCompany)
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) { fakeError(w, 404, "not_found") })
@@ -81,6 +85,13 @@ func (p *Partbook) AddCategory(id string, ancestors ...string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.categories[id] = ancestors
+}
+
+// NameCategory sets the name of a category; without it the name is the id.
+func (p *Partbook) NameCategory(id, name string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.catNames[id] = name
 }
 
 // PutPart adds or replaces a part and its manufacturer parts.
@@ -264,17 +275,40 @@ func (p *Partbook) getManufacturerParts(w http.ResponseWriter, r *http.Request) 
 func (p *Partbook) getCategory(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	p.mu.Lock()
-	anc, ok := p.categories[id]
-	p.mu.Unlock()
-	if !ok {
+	defer p.mu.Unlock()
+	if _, ok := p.categories[id]; !ok {
 		fakeError(w, 404, "not_found")
 		return
 	}
+	fakeJSON(w, 200, p.categoryJSON(id))
+}
+
+func (p *Partbook) listCategories(w http.ResponseWriter, _ *http.Request) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	ids := slices.SortedFunc(maps.Keys(p.categories), func(a, b string) int {
+		return cmp.Or(strings.Compare(p.categoryName(a), p.categoryName(b)), strings.Compare(a, b))
+	})
+	items := []any{}
+	for _, id := range ids {
+		items = append(items, p.categoryJSON(id))
+	}
+	fakeJSON(w, 200, map[string]any{"items": items})
+}
+
+// categoryName and categoryJSON need p.mu held.
+func (p *Partbook) categoryName(id string) string { return cmp.Or(p.catNames[id], id) }
+
+func (p *Partbook) categoryJSON(id string) map[string]any {
+	anc := p.categories[id]
 	var parent any
 	if len(anc) > 0 {
 		parent = anc[len(anc)-1]
 	}
-	fakeJSON(w, 200, map[string]any{"id": id, "parentId": parent, "ancestorIds": append([]string{}, anc...), "name": id})
+	return map[string]any{
+		"id": id, "name": p.categoryName(id), "parentId": parent,
+		"ancestorIds": append([]string{}, anc...), "description": "",
+	}
 }
 
 func (p *Partbook) getCompany(w http.ResponseWriter, r *http.Request) {

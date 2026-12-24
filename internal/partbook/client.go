@@ -3,9 +3,10 @@
 //
 // Every failure is one of four kinds, told apart with errors.Is: ErrNotFound
 // (partbook says the object does not exist), ErrRejected (partbook says the
-// request this service sent is wrong), ErrTimeout (partbook did not answer in
-// time) and ErrUnavailable (everything else, including a partbook that is not
-// configured and a token that cannot be obtained). Nothing is retried.
+// request this service sent is wrong), ErrTimeout (partbook, or the identity
+// provider asked for a token, did not answer in time) and ErrUnavailable
+// (everything else, including a partbook that is not configured and a token
+// that cannot be obtained). Nothing is retried.
 //
 // Calls carry the X-Request-ID of the incoming request found in their context.
 package partbook
@@ -28,7 +29,8 @@ import (
 var (
 	// ErrUnavailable: partbook cannot be used.
 	ErrUnavailable = errors.New("partbook unavailable")
-	// ErrTimeout: a call to partbook took longer than the configured limit.
+	// ErrTimeout: a call to partbook or for a token took longer than the
+	// configured limit.
 	ErrTimeout = errors.New("partbook timeout")
 	// ErrRejected: partbook answered 400, so this service sent a bad request.
 	ErrRejected = errors.New("partbook rejected the request")
@@ -107,7 +109,10 @@ func (c *Client) get(ctx context.Context, path string, dst any) error {
 		return ErrNotConfigured
 	}
 	token, err := c.tokens.token(ctx)
-	if err != nil {
+	switch {
+	case errors.Is(err, ErrTimeout):
+		return err
+	case err != nil:
 		return fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
 	cctx, cancel := context.WithTimeout(ctx, c.timeout)
@@ -279,6 +284,36 @@ func (c *Client) companyName(ctx context.Context, id string, memo *Memo) (string
 	}
 	memo.companies[id] = co.Name
 	return co.Name, nil
+}
+
+// Category is one partbook category.
+type Category struct {
+	ID       string
+	Name     string
+	ParentID *string // nil for a top-level category
+}
+
+// ListCategories returns every category, in partbook's order.
+func (c *Client) ListCategories(ctx context.Context) ([]Category, error) {
+	var list struct {
+		Items []struct {
+			ID       string  `json:"id"`
+			Name     string  `json:"name"`
+			ParentID *string `json:"parentId"`
+		} `json:"items"`
+	}
+	if err := c.get(ctx, "/categories", &list); err != nil {
+		// The list endpoint never answers not_found for a correct base URL.
+		if errors.Is(err, ErrNotFound) {
+			return nil, fmt.Errorf("%w: %v", ErrUnavailable, err)
+		}
+		return nil, err
+	}
+	out := make([]Category, len(list.Items))
+	for i, it := range list.Items {
+		out[i] = Category(it)
+	}
+	return out, nil
 }
 
 // Hit is one search result.

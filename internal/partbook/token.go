@@ -133,9 +133,19 @@ func (s *tokenSource) fetch(ctx context.Context) (string, time.Time, error) {
 	return res.AccessToken, start.Add(time.Duration(res.ExpiresIn)*time.Second - tokenMargin), nil
 }
 
+// do makes one call to the identity provider. A call that runs out of its own
+// time limit fails with ErrTimeout.
 func (s *tokenSource) do(ctx context.Context, method, u string, form url.Values, dst any) error {
-	ctx, cancel := context.WithTimeout(ctx, s.timeout)
+	cctx, cancel := context.WithTimeout(ctx, s.timeout)
 	defer cancel()
+	err := s.roundTrip(cctx, method, u, form, dst)
+	if err != nil && ctx.Err() == nil && errors.Is(cctx.Err(), context.DeadlineExceeded) {
+		return fmt.Errorf("%w: %w", ErrTimeout, err)
+	}
+	return err
+}
+
+func (s *tokenSource) roundTrip(ctx context.Context, method, u string, form url.Values, dst any) error {
 	var body io.Reader
 	if form != nil {
 		body = strings.NewReader(form.Encode())

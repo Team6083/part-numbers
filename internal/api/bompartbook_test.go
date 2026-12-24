@@ -449,3 +449,83 @@ func TestBOMPartbookSearch(t *testing.T) {
 	w.code(w.refresh(viewer), 403, "forbidden")
 	w.status(w.refresh(editor), 200)
 }
+
+func (w *world) categories(token string) *apitest.Resp {
+	w.t.Helper()
+	return w.do("GET", "/partbook/categories", token, nil)
+}
+
+func TestPartbookCategories(t *testing.T) {
+	w, _ := newPartbookWorld(t, nil)
+	w.env.Partbook.NameCategory(catBearing, "Bearings")
+	w.env.Partbook.NameCategory(catFlange, "Angular bearings")
+
+	r := w.status(w.categories(w.admin), 200)
+	// Partbook's order, by name.
+	want := []any{
+		m{"id": catFlange, "name": "Angular bearings", "parentId": catBearing},
+		m{"id": catBearing, "name": "Bearings", "parentId": nil},
+	}
+	if got := r.JSON(t)["items"]; str(got) != str(want) {
+		t.Fatalf("%s", r.Body)
+	}
+	if n, _ := w.env.Store.PartbookCache().CountDocuments(t.Context(), bson.M{}); n != 0 {
+		t.Fatal("the list wrote the cache")
+	}
+}
+
+func TestPartbookCategoriesEmpty(t *testing.T) {
+	e := apitest.New(t, apitest.WithPartbook())
+	w := &world{t: t, env: e, admin: e.AdminToken(t, "root")}
+	r := w.status(w.categories(w.admin), 200)
+	if got := strings.TrimSpace(string(r.Body)); got != `{"items":[]}` {
+		t.Fatalf("%s", got)
+	}
+}
+
+func TestPartbookCategoriesAccess(t *testing.T) {
+	w, _ := newPartbookWorld(t, nil)
+	viewer := w.signIn("v")
+	w.bind("/projects/6083/23", "user", "v", "viewer")
+	w.status(w.categories(viewer), 200)
+	w.status(w.categories(w.user("stranger")), 200)
+	w.code(w.categories(""), http.StatusUnauthorized, "unauthenticated")
+
+	restricted, _ := newPartbookWorld(t, map[string]string{"ALLOWED_ROLES": "pn-user"})
+	restricted.code(restricted.categories(restricted.user("outsider")), 403, "missing_role")
+	if restricted.env.Partbook.Calls("/categories") != 0 {
+		t.Fatal("a refused request reached partbook")
+	}
+}
+
+func TestPartbookCategoriesFailures(t *testing.T) {
+	w, _ := newPartbookWorld(t, map[string]string{"PARTBOOK_TIMEOUT": "500ms"})
+	for _, c := range []struct {
+		partbook, status int
+		code             string
+	}{
+		{500, 503, "upstream_unavailable"},
+		{404, 503, "upstream_unavailable"},
+		{400, 500, "internal_error"},
+	} {
+		w.env.Partbook.Fail(c.partbook)
+		w.code(w.categories(w.admin), c.status, c.code)
+	}
+	w.env.Partbook.Fail(0)
+	w.env.Partbook.Slow(2 * time.Second)
+	w.code(w.categories(w.admin), 504, "upstream_timeout")
+
+	off, _ := newBOMWorld(t)
+	off.code(off.categories(off.admin), 503, "upstream_unavailable")
+}
+
+func TestPartbookTokenTimeout(t *testing.T) {
+	w, _ := newPartbookWorld(t, map[string]string{"PARTBOOK_TIMEOUT": "500ms"})
+	w.env.Issuer.SetTokenDelay(2 * time.Second)
+	w.code(w.categories(w.admin), 504, "upstream_timeout")
+	if w.env.Partbook.Calls("/categories") != 0 {
+		t.Fatal("partbook was called without a token")
+	}
+	w.env.Issuer.SetTokenDelay(0)
+	w.status(w.categories(w.admin), 200)
+}

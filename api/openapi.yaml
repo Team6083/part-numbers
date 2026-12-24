@@ -993,6 +993,26 @@ paths:
         "500": {$ref: "#/components/responses/InternalError"}
         "503": {$ref: "#/components/responses/PartbookUnavailable"}
         "504": {$ref: "#/components/responses/PartbookTimeout"}
+  /partbook/categories:
+    get:
+      tags: [BOM]
+      operationId: listPartbookCategories
+      summary: List partbook categories (any signed-in caller)
+      description: |
+        Passes partbook's category list on, in partbook's order and without paging.
+        Needs a signed-in caller; no role on any project is required.
+      responses:
+        "200":
+          description: Every category.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/PartbookCategoryList"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/MissingRole"}
+        "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "500": {$ref: "#/components/responses/InternalError"}
+        "503": {$ref: "#/components/responses/PartbookUnavailable"}
+        "504": {$ref: "#/components/responses/PartbookTimeout"}
   /projects/{org}/{proj}/bom/totals:
     parameters:
       - {$ref: "#/components/parameters/OrgKey"}
@@ -2331,6 +2351,22 @@ components:
         name: {type: string}
         categoryId: {type: string}
         status: {type: string, enum: [active, inactive]}
+    PartbookCategoryList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/PartbookCategory"}
+    PartbookCategory:
+      type: object
+      required: [id, name, parentId]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        parentId:
+          type: [string, "null"]
+          description: Id of the parent category; `null` for a top-level category.
     BomSpareSource:
       type: string
       description: "Where the spares come from: `override` (the thing's override), `rule` (a spare rule) or `none` (0 spares)."
@@ -2858,7 +2894,7 @@ components:
           schema: {$ref: "#/components/schemas/ErrorResponse"}
           example: {error: {code: upstream_unavailable, message: Partbook is unavailable.}}
     PartbookTimeout:
-      description: "`upstream_timeout`: partbook did not answer within `PARTBOOK_TIMEOUT`."
+      description: "`upstream_timeout`: partbook, or the identity provider asked for the service token, did not answer within `PARTBOOK_TIMEOUT`."
       content:
         application/json:
           schema: {$ref: "#/components/schemas/ErrorResponse"}

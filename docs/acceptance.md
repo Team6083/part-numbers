@@ -126,6 +126,9 @@ Run: `go test -race -count=1 ./...` (needs Docker; MongoDB is started with testc
 | A 401 from partbook drops the cached token; the request is not retried | `TestUnauthorizedDropsToken` |
 | `PARTBOOK_BASE_URL` is the root URL; a trailing slash is allowed and a value ending in `/api/v1` stops startup | `TestPartbookBaseURLIsTheRoot` (`config_test.go`), `TestBaseURLTrailingSlash` (`client_test.go`) |
 | Search needs `bom:edit` on some project (403 otherwise, 401 anonymous) and does not write the cache | `TestBOMPartbookSearch` |
+| The category list is readable by any signed-in caller (401 anonymous, 403 `missing_role`), keeps partbook's order, has `parentId` `null` at the top level, is `[]` when empty and does not write the cache | `TestPartbookCategories`, `TestPartbookCategoriesEmpty`, `TestPartbookCategoriesAccess` (`bompartbook_test.go`); `TestListCategories` (`client_test.go`) |
+| The category list returns 503 when partbook fails, answers 404 or is not configured, 504 when it times out and 500 when it answers 400 | `TestPartbookCategoriesFailures` |
+| A token or discovery call that times out returns 504 `upstream_timeout`; one that fails otherwise returns 503 | `TestPartbookTokenTimeout` (`bompartbook_test.go`); `TestTokenTimeout`, `TestTokenFailureIsNotCached` (`client_test.go`), `TestBOMPartbookTokenFailure` |
 
 ## BOM releases
 

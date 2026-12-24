@@ -30,7 +30,7 @@ Formats:
 | `PARTBOOK_BASE_URL` | unset (partbook off) | no | `http(s)` URL without credentials, query or fragment | Root URL of the partbook service, for example `https://partbook.example.org`. The service adds `/api/v1` itself; a value ending in `/api/v1` stops startup. Unset: everything that needs partbook returns 503 `upstream_unavailable`; the rest of the service works. |
 | `OIDC_SERVICE_CLIENT_ID` | none | when `PARTBOOK_BASE_URL` is set | string | Client id of the service account this service uses for every call to another service (today: partbook). |
 | `OIDC_SERVICE_CLIENT_SECRET` | none | when `PARTBOOK_BASE_URL` is set | string, secret | Its client secret. The `starting` log line prints only `set` or `unset`. |
-| `PARTBOOK_TIMEOUT` | `5s` | no | positive duration | Limit of each call to partbook (and to the token endpoint). A partbook call that exceeds it returns 504 `upstream_timeout`. |
+| `PARTBOOK_TIMEOUT` | `5s` | no | positive duration | Limit of each call to partbook, and of each call to the identity provider for the service token (discovery and token endpoint). A call that exceeds it returns 504 `upstream_timeout`. |
 | `PUBLIC_PROJECTS_ENABLED` | `false` | no | boolean | Allows `public` projects and anonymous reads of them. When false, setting a project to `public` returns 400 and existing `public` projects behave as `internal`. |
 | `PLATFORM_MODE` | `standalone` | no | `standalone` | Reserved for a future integrated mode. Any other value stops startup. |
 | `CORS_ALLOWED_ORIGINS` | unset (CORS off) | no | list of origins, each `https://host[:port]` style with no path | Exact-match allowed origins. Set only when the frontend is served from a different origin. |
