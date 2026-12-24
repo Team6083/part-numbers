@@ -370,7 +370,7 @@ func TestItemRefsPermissionsAndVersions(t *testing.T) {
 	if w.projectDoc("6083", "23").TreeVersion != tv+1 {
 		t.Fatal("editing materialId or revision is not a tree change")
 	}
-	r = w.status(w.patchItem(p, m{"revision": 2}), 200)
+	w.status(w.patchItem(p, m{"revision": 2}), 200)
 	// A stale ETag still fails.
 	w.code(w.do("PATCH", "/items/"+p, editor, m{"revision": 5}, apitest.IfMatch(`"1"`)), 412, "version_conflict")
 	w.code(w.do("PATCH", "/items/"+p, editor, m{"revision": 5}, apitest.InvalidRequest()), 428, "if_match_required")
