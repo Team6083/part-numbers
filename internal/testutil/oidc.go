@@ -107,7 +107,7 @@ func (i *Issuer) isDown() bool {
 }
 
 // serveToken is the client credentials grant for the one service account
-// (PartbookClientID); its tokens have the audience PartbookAudience.
+// (ServiceClientID); its tokens have the audience PartbookAudience.
 func (i *Issuer) serveToken(tb testing.TB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		i.tokenHit.Add(1)
@@ -117,11 +117,11 @@ func (i *Issuer) serveToken(tb testing.TB) http.HandlerFunc {
 		switch {
 		case fail:
 			http.Error(w, "down", http.StatusInternalServerError)
-		case r.PostFormValue("grant_type") != "client_credentials" || r.PostFormValue("client_id") != PartbookClientID ||
-			r.PostFormValue("client_secret") != PartbookClientSecret:
+		case r.PostFormValue("grant_type") != "client_credentials" || r.PostFormValue("client_id") != ServiceClientID ||
+			r.PostFormValue("client_secret") != ServiceClientSecret:
 			http.Error(w, "invalid_client", http.StatusUnauthorized)
 		default:
-			t := i.Token("service-account-" + PartbookClientID)
+			t := i.Token("service-account-" + ServiceClientID)
 			t.Audience = []string{PartbookAudience}
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]any{

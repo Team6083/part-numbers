@@ -28,8 +28,8 @@ Formats:
 | `ALLOWED_ROLES` | unset (no restriction) | no | role list | Roles that may use the service. Callers matching `ADMIN_ROLES` always pass. Others get 403 `missing_role`. |
 | `ADMIN_ROLES` | none | yes | role list with at least one entry | Server administrators: all permissions everywhere, including creating orgs and changing prefixes. |
 | `PARTBOOK_BASE_URL` | unset (partbook off) | no | `http(s)` URL without credentials, query or fragment | Root of the partbook API, for example `https://partbook.example.org/api/v1`. Unset: everything that needs partbook returns 503 `upstream_unavailable`; the rest of the service works. |
-| `PARTBOOK_CLIENT_ID` | none | when `PARTBOOK_BASE_URL` is set | string | Client id of the service account used to read partbook. |
-| `PARTBOOK_CLIENT_SECRET` | none | when `PARTBOOK_BASE_URL` is set | string, secret | Its client secret. The `starting` log line prints only `set` or `unset`. |
+| `OIDC_SERVICE_CLIENT_ID` | none | when `PARTBOOK_BASE_URL` is set | string | Client id of the service account this service uses for every call to another service (today: partbook). |
+| `OIDC_SERVICE_CLIENT_SECRET` | none | when `PARTBOOK_BASE_URL` is set | string, secret | Its client secret. The `starting` log line prints only `set` or `unset`. |
 | `PARTBOOK_TIMEOUT` | `5s` | no | positive duration | Limit of each call to partbook (and to the token endpoint). A partbook call that exceeds it returns 504 `upstream_timeout`. |
 | `PUBLIC_PROJECTS_ENABLED` | `false` | no | boolean | Allows `public` projects and anonymous reads of them. When false, setting a project to `public` returns 400 and existing `public` projects behave as `internal`. |
 | `PLATFORM_MODE` | `standalone` | no | `standalone` | Reserved for a future integrated mode. Any other value stops startup. |
@@ -41,6 +41,9 @@ Formats:
   ops port through an ingress.
 * Responses carry `X-App-Version` and `X-App-Commit`; these come from the build
   (`-ldflags "-X main.version=... -X main.commit=..."`), not from the environment.
+* `OIDC_SERVICE_CLIENT_ID` is one service account for all outbound calls.
+  Calling another service later means adding an audience mapper to that client,
+  not adding variables.
 * The service gets partbook tokens with the client credentials grant at the
   `token_endpoint` of `OIDC_ISSUER`, on first use and again 30 seconds before
   they expire. `/readyz` does not check partbook.

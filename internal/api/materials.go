@@ -8,6 +8,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 
+	"github.com/team6083/part-numbers/internal/audit"
 	"github.com/team6083/part-numbers/internal/httpx"
 	"github.com/team6083/part-numbers/internal/store"
 )
@@ -105,6 +106,14 @@ func (a *App) createMaterial(w http.ResponseWriter, r *http.Request) error {
 	if _, err := a.Store.Materials().InsertOne(r.Context(), &m); err != nil {
 		return mapDup(err, map[string]*httpx.APIError{"nameLower_unique": errMaterialExists()})
 	}
+	a.Audit.Log(r.Context(), audit.Entry{
+		Actor: p.Sub, Action: "material_create", ObjectType: "material", ObjectID: m.ID,
+		Changes: []audit.Change{
+			{Field: "name", From: nil, To: m.Name},
+			{Field: "status", From: nil, To: m.Status},
+			{Field: "sortOrder", From: nil, To: m.SortOrder},
+		},
+	})
 	writeCreated(w, apiPrefix+"/materials/"+m.ID, m.Version, newMaterialView(&m))
 	return nil
 }
@@ -149,14 +158,18 @@ func (a *App) updateMaterial(w http.ResponseWriter, r *http.Request) error {
 		return aerr
 	}
 	set := bson.M{}
+	var changes []audit.Change
 	if in.Name != nil && *in.Name != m.Name {
+		changes = append(changes, audit.Change{Field: "name", From: m.Name, To: *in.Name})
 		set["name"], set["nameLower"] = *in.Name, strings.ToLower(*in.Name)
 		m.Name = *in.Name
 	}
 	if in.Status != nil && *in.Status != m.Status {
+		changes = append(changes, audit.Change{Field: "status", From: m.Status, To: *in.Status})
 		set["status"], m.Status = *in.Status, *in.Status
 	}
 	if in.SortOrder != nil && *in.SortOrder != m.SortOrder {
+		changes = append(changes, audit.Change{Field: "sortOrder", From: m.SortOrder, To: *in.SortOrder})
 		set["sortOrder"], m.SortOrder = *in.SortOrder, *in.SortOrder
 	}
 	if len(set) > 0 {
@@ -171,6 +184,9 @@ func (a *App) updateMaterial(w http.ResponseWriter, r *http.Request) error {
 			return httpx.VersionConflict()
 		}
 		m.UpdatedAt, m.Version = t, m.Version+1
+		a.Audit.Log(ctx, audit.Entry{
+			Actor: p.Sub, Action: "material_update", ObjectType: "material", ObjectID: m.ID, Changes: changes,
+		})
 	}
 	writeVersioned(w, http.StatusOK, m.Version, newMaterialView(&m))
 	return nil

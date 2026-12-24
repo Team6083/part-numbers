@@ -294,9 +294,14 @@ func (a *App) updateItem(w http.ResponseWriter, r *http.Request) error {
 	}
 	p, ctx := acc.Principal, r.Context()
 
-	if in.ParentID == nil {
-		// No parentId: not a tree change, no lock, no transaction; a
-		// conditional update on the item version decides.
+	// A new source must stay under the same parent as the part, which a
+	// concurrent reparent of the source could break; such a request goes the
+	// way of a tree change.
+	setsSource := in.SourceID.Value != nil && !samePtr(in.SourceID.Value, it.SourceID)
+
+	if in.ParentID == nil && !setsSource {
+		// Neither: no lock, no transaction; a conditional update on the item
+		// version decides.
 		fe, err := a.checkRefs(ctx, refsTarget{Type: it.Type, ProjectID: it.ProjectID, ParentID: parentOf(it), Current: it}, in.refs())
 		if err != nil {
 			return err
@@ -329,8 +334,8 @@ func (a *App) updateItem(w http.ResponseWriter, r *http.Request) error {
 		return a.writeItem(w, ctx, http.StatusOK, p, acc.Org, acc.Project, it)
 	}
 
-	// A parentId is present: one transaction under the tree lock for the
-	// whole request, name and description included.
+	// A parentId or a new sourceId: one transaction under the tree lock for
+	// the whole request, name and description included.
 	var out store.Item
 	err = a.treeTx(ctx, acc.Project.ID, func(ctx context.Context) error {
 		var cur store.Item
@@ -351,9 +356,14 @@ func (a *App) updateItem(w http.ResponseWriter, r *http.Request) error {
 		if in.Description != nil && *in.Description != cur.Description {
 			set["description"], out.Description = *in.Description, *in.Description
 		}
-		treeChange := cur.ParentID == nil || *cur.ParentID != *in.ParentID
+		parentID := parentOf(&cur)
+		treeChange := in.ParentID != nil && (cur.ParentID == nil || parentID != *in.ParentID)
 		if treeChange {
+			parentID = *in.ParentID
 			if err := a.checkReparent(ctx, &cur, *in.ParentID); err != nil {
+				return err
+			}
+			if err := a.checkSourcesOnReparent(ctx, &cur, *in.ParentID, in.SourceID.Set); err != nil {
 				return err
 			}
 			if err := a.checkBOMOnReparent(ctx, cur.ProjectID, cur.ID, *in.ParentID); err != nil {
@@ -361,7 +371,7 @@ func (a *App) updateItem(w http.ResponseWriter, r *http.Request) error {
 			}
 			set["parentId"], out.ParentID = *in.ParentID, in.ParentID
 		}
-		fe, err := a.checkRefs(ctx, refsTarget{Type: cur.Type, ProjectID: cur.ProjectID, ParentID: *in.ParentID, Current: &cur}, in.refs())
+		fe, err := a.checkRefs(ctx, refsTarget{Type: cur.Type, ProjectID: cur.ProjectID, ParentID: parentID, Current: &cur}, in.refs())
 		if err != nil {
 			return err
 		}
@@ -369,6 +379,7 @@ func (a *App) updateItem(w http.ResponseWriter, r *http.Request) error {
 			return aerr
 		}
 		applyRefs(in.refs(), &cur, set, &out)
+		linked := out.SourceID != nil && !samePtr(out.SourceID, cur.SourceID)
 		if len(set) == 0 {
 			return nil
 		}
@@ -383,7 +394,9 @@ func (a *App) updateItem(w http.ResponseWriter, r *http.Request) error {
 			return httpx.VersionConflict()
 		}
 		out.UpdatedAt, out.Version = t, cur.Version+1
-		if treeChange {
+		// A new source writes the project document too, so that it conflicts
+		// with a concurrent move instead of slipping past its check.
+		if treeChange || linked {
 			return a.bumpTreeVersion(ctx, cur.ProjectID)
 		}
 		return nil
@@ -468,6 +481,38 @@ func (a *App) checkReparent(ctx context.Context, cur *store.Item, newParentID st
 		return errInvalidParent("The new parent is the item itself or one of its descendants.")
 	}
 	return nil
+}
+
+// checkSourcesOnReparent keeps a part and its source under one assembly: it
+// refuses with 409 invalid_parent a move of cur under newParentID that would
+// separate them, and lists the items left behind in details.items. When the
+// request also sets sourceId (sourceSet), the new value is what counts for
+// cur, and checkRefs validates it against the new parent. Call it inside the
+// transaction of the move.
+func (a *App) checkSourcesOnReparent(ctx context.Context, cur *store.Item, newParentID string, sourceSet bool) error {
+	// The items at the other end of a source reference to or from cur.
+	or := bson.A{bson.M{"sourceId": cur.ID}}
+	if cur.SourceID != nil && !sourceSet {
+		or = append(or, bson.M{"_id": *cur.SourceID})
+	}
+	res, err := a.Store.Items().Find(ctx,
+		bson.M{"projectId": cur.ProjectID, "$or": or, "parentId": bson.M{"$ne": newParentID}},
+		options.Find().SetProjection(bson.M{"_id": 1}).SetSort(bson.D{{Key: "_id", Value: 1}}))
+	if err != nil {
+		return err
+	}
+	var left []store.Item
+	if err := res.All(ctx, &left); err != nil {
+		return err
+	}
+	if len(left) == 0 {
+		return nil
+	}
+	ids := make([]string, len(left))
+	for i := range left {
+		ids[i] = left[i].ID
+	}
+	return errInvalidParent("A part and its source must stay under the same parent assembly.").WithDetails("items", ids)
 }
 
 // ---- obsolete / restore ----

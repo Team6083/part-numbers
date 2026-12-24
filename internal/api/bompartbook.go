@@ -84,7 +84,8 @@ func isPartbookError(err error) bool {
 }
 
 // checkPartbookChild confirms that the partbook part a request wants to use
-// exists, and caches it. field names the request field holding id.
+// exists, and caches it. field names the request field holding id. An id with
+// the wrong syntax is refused without asking partbook.
 func (a *App) checkPartbookChild(ctx context.Context, field, id string) error {
 	if !partbookIDRe.MatchString(id) {
 		return httpx.InvalidField(field, httpx.FieldInvalid, "Must be 24 lower case hexadecimal characters.")

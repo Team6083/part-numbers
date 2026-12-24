@@ -40,8 +40,8 @@ func newApp(d Deps) *App {
 		var o partbook.Options
 		if c := d.Config; c != nil {
 			o = partbook.Options{
-				BaseURL: c.PartbookBaseURL, Issuer: c.OIDCIssuer, ClientID: c.PartbookClientID,
-				ClientSecret: c.PartbookClientSecret, Timeout: c.PartbookTimeout,
+				BaseURL: c.PartbookBaseURL, Issuer: c.OIDCIssuer, ClientID: c.ServiceClientID,
+				ClientSecret: c.ServiceClientSecret, Timeout: c.PartbookTimeout,
 			}
 		}
 		d.Partbook = partbook.New(o)

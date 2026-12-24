@@ -21,8 +21,8 @@ const PartbookAudience = "partbook-api"
 
 // The service account the issuer's token endpoint knows.
 const (
-	PartbookClientID     = "part-numbers-svc"
-	PartbookClientSecret = "test-client-secret"
+	ServiceClientID     = "part-numbers-svc"
+	ServiceClientSecret = "test-client-secret"
 )
 
 // FakePart is a part of the fake partbook.

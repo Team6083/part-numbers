@@ -118,7 +118,8 @@ func TestBOMPartbookLines(t *testing.T) {
 	if p["name"] != "Flange bearing" || p["brand"] != "NSK" || p["model"] != "F-608" || p["status"] != "active" || p["categoryId"] != catFlange {
 		t.Fatalf("%v", p)
 	}
-	if w.env.Partbook.Calls("/parts/"+pbA) != 3 {
+	// Two adds; the refused duplicate never got that far.
+	if w.env.Partbook.Calls("/parts/"+pbA) != 2 {
 		t.Fatal("a read called partbook")
 	}
 }
@@ -152,6 +153,27 @@ func TestBOMPartbookOutage(t *testing.T) {
 	w.mkLine("6083", "23", tr.a200, "item", tr.a400, 1)
 }
 
+func TestBOMPartbookLineLocalChecksFirst(t *testing.T) {
+	w, tr := newPartbookWorld(t, nil)
+	w.mkLine("6083", "23", tr.a200, "partbook", pbA, 1)
+	w.env.Partbook.Fail(500)
+	calls := w.env.Partbook.Calls("/parts/" + pbB)
+
+	invalid := apitest.InvalidRequest()
+	fieldError(t, w.addLine("6083", "23", lineBody(tr.a200, "partbook", pbB, 0), invalid), "quantity", "out_of_range")
+	fieldError(t, w.addLine("6083", "23", lineBody(tr.a200, "partbook", "PB-1", 1)), "childId", "invalid")
+	fieldError(t, w.addLine("6083", "23", m{"parentItemId": tr.a200, "childKind": "partbook", "childId": pbB,
+		"quantity": 1, "note": strings.Repeat("n", 501)}, invalid), "note", "too_long")
+	fieldError(t, w.addLine("6083", "23", lineBody("nope", "partbook", pbB, 1)), "parentItemId", "not_found")
+	fieldError(t, w.addLine("6083", "23", lineBody(tr.p401, "partbook", pbB, 1)), "parentItemId", "invalid")
+	w.code(w.addLine("6083", "23", lineBody(tr.a200, "partbook", pbA, 1)), 409, "line_exists")
+	if got := w.env.Partbook.Calls("/parts/" + pbB); got != calls || w.env.Partbook.Calls("/parts/"+pbA) != 1 {
+		t.Fatal("an invalid request reached partbook")
+	}
+	w.code(w.addLine("6083", "23", lineBody(tr.a200, "partbook", pbB, 1)), 503, "upstream_unavailable")
+	w.wantDraftVersion("6083", "23", 1)
+}
+
 func TestBOMPartbookTokenFailure(t *testing.T) {
 	w, tr := newPartbookWorld(t, nil)
 	w.env.Issuer.SetTokenFail(true)
@@ -159,7 +181,7 @@ func TestBOMPartbookTokenFailure(t *testing.T) {
 	w.env.Issuer.SetTokenFail(false)
 	w.mkLine("6083", "23", tr.a200, "partbook", pbA, 1)
 	logs := w.env.Logs.String()
-	if strings.Contains(logs, testutil.PartbookClientSecret) || strings.Contains(logs, "eyJ") {
+	if strings.Contains(logs, testutil.ServiceClientSecret) || strings.Contains(logs, "eyJ") {
 		t.Fatal("a credential was logged")
 	}
 }
@@ -291,6 +313,7 @@ func TestBOMLinkCustomPart(t *testing.T) {
 	w.code(w.link(cid, `"2"`, pbB), 409, "custom_part_linked")
 	w.code(w.do("PATCH", bomPath("6083", "23")+"/custom-parts/"+cid, w.admin, m{"name": "x"}, apitest.IfMatch(`"2"`)), 409, "custom_part_linked")
 	w.code(w.addLine("6083", "23", lineBody(tr.top, "custom", cid, 1)), 409, "custom_part_linked")
+	w.code(w.putOverride("6083", "23", "custom", cid, m{"spares": 1}, apitest.Header("If-None-Match", "*")), 409, "custom_part_linked")
 
 	// Without a partbook override the custom one moves over; no lines is fine.
 	other, _ := w.mkCustom("6083", "23", m{"name": "Unused"})

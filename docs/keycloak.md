@@ -48,10 +48,14 @@ Use `name` for a realm role and `<client-id>:<role>` for a client role, for exam
 managed inside the service with bindings (groups, realm roles, client roles, users),
 not in Keycloak.
 
-## Service account for partbook
+## Service account for outbound calls
 
 Needed only when `PARTBOOK_BASE_URL` is set. part-numbers reads partbook as
 itself and never forwards a user's token.
+
+`part-numbers-svc` is the single service account for every outbound call. To call
+another service later, add an audience mapper for it to this client; there are no
+further variables to set.
 
 1. Create the client `part-numbers-svc`: confidential (client authentication on),
    **Service accounts** on, standard flow off, direct access grants off, implicit
@@ -62,8 +66,8 @@ itself and never forwards a user's token.
 4. If partbook sets `ALLOWED_ROLES`, assign one of those roles to the service
    account of `part-numbers-svc`. It only reads: never give it a role listed in
    partbook's `MAINTAINER_ROLES`.
-5. Put the client id and secret in `PARTBOOK_CLIENT_ID` and
-   `PARTBOOK_CLIENT_SECRET`. Keep the secret in a secret store, not in the
+5. Put the client id and secret in `OIDC_SERVICE_CLIENT_ID` and
+   `OIDC_SERVICE_CLIENT_SECRET`. Keep the secret in a secret store, not in the
    repository.
 
 In a cluster with a NetworkPolicy, allow egress from part-numbers to partbook and

@@ -231,22 +231,34 @@ func (a *App) createBOMLine(w http.ResponseWriter, r *http.Request) error {
 	default:
 		fe.Add(&httpx.FieldError{Field: "childKind", Code: httpx.FieldInvalid, Message: "Must be item, partbook or custom."})
 	}
-	if in.ChildID == "" {
+	switch {
+	case in.ChildID == "":
 		fe.Add(&httpx.FieldError{Field: "childId", Code: httpx.FieldRequired, Message: "Field is required."})
+	case in.ChildKind == store.ChildPartbook && !partbookIDRe.MatchString(in.ChildID):
+		fe.Add(&httpx.FieldError{Field: "childId", Code: httpx.FieldInvalid, Message: "Must be 24 lower case hexadecimal characters."})
 	}
 	fe.Add(checkQuantity(in.Quantity))
 	fe.Add(checkLineNote(in.Note))
 	if aerr := fe.Err(); aerr != nil {
 		return aerr
 	}
+	proj := acc.Project
 	if in.ChildKind == store.ChildPartbook {
+		// Everything that does not need partbook is checked first, so that
+		// an invalid request is answered as such while partbook is down. The
+		// transaction checks both again.
+		if _, err := a.checkLineParent(r.Context(), proj.ID, in.ParentItemID); err != nil {
+			return err
+		}
+		if err := a.checkLineNew(r.Context(), proj.ID, &in); err != nil {
+			return err
+		}
 		// Outside the transaction: no network calls inside one.
 		if err := a.checkPartbookChild(r.Context(), "childId", in.ChildID); err != nil {
 			return err
 		}
 	}
 
-	proj := acc.Project
 	var line store.BOMLine
 	// An item line reads the tree, a reparent reads the lines; under snapshot
 	// isolation the two could both commit and leave an illegal line. Item
@@ -254,22 +266,13 @@ func (a *App) createBOMLine(w http.ResponseWriter, r *http.Request) error {
 	// change, so the later of two concurrent writers conflicts and re-runs.
 	err = a.bomTx(r.Context(), proj.ID, func(ctx context.Context) error {
 		line = store.BOMLine{}
-		var parent store.Item
-		if err := a.Store.Items().FindOne(ctx, bson.M{"_id": in.ParentItemID, "projectId": proj.ID}).Decode(&parent); err != nil {
-			if isNoDocs(err) {
-				return httpx.InvalidField("parentItemId", httpx.FieldNotFound, "Assembly not found in this project.")
-			}
+		parent, err := a.checkLineParent(ctx, proj.ID, in.ParentItemID)
+		if err != nil {
 			return err
-		}
-		if parent.Type != store.ItemTypeAssembly {
-			return httpx.InvalidField("parentItemId", httpx.FieldInvalid, "Must be an assembly.")
-		}
-		if parent.Status != store.StatusActive {
-			return httpx.InvalidField("parentItemId", httpx.FieldInvalid, "The assembly is obsolete.")
 		}
 		switch in.ChildKind {
 		case store.ChildItem:
-			if err := a.checkItemChild(ctx, proj.ID, &parent, in.ChildID); err != nil {
+			if err := a.checkItemChild(ctx, proj.ID, parent, in.ChildID); err != nil {
 				return err
 			}
 			if err := a.bumpTreeVersion(ctx, proj.ID); err != nil {
@@ -305,6 +308,39 @@ func (a *App) createBOMLine(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	writeCreated(w, bomLocation(acc, "/lines/"+line.ID), line.Version, views[0])
+	return nil
+}
+
+// checkLineParent reads the assembly of a new line: it must be an active
+// assembly of the project (400 on field parentItemId).
+func (a *App) checkLineParent(ctx context.Context, projectID, id string) (*store.Item, error) {
+	var parent store.Item
+	if err := a.Store.Items().FindOne(ctx, bson.M{"_id": id, "projectId": projectID}).Decode(&parent); err != nil {
+		if isNoDocs(err) {
+			return nil, httpx.InvalidField("parentItemId", httpx.FieldNotFound, "Assembly not found in this project.")
+		}
+		return nil, err
+	}
+	if parent.Type != store.ItemTypeAssembly {
+		return nil, httpx.InvalidField("parentItemId", httpx.FieldInvalid, "Must be an assembly.")
+	}
+	if parent.Status != store.StatusActive {
+		return nil, httpx.InvalidField("parentItemId", httpx.FieldInvalid, "The assembly is obsolete.")
+	}
+	return &parent, nil
+}
+
+// checkLineNew reports 409 line_exists if the assembly already has a line for
+// the child. The unique index is what guarantees it.
+func (a *App) checkLineNew(ctx context.Context, projectID string, in *bomLineCreate) error {
+	n, err := a.Store.BOMLines().CountDocuments(ctx, bson.M{
+		"projectId": projectID, "parentItemId": in.ParentItemID, "childKind": in.ChildKind, "childId": in.ChildID})
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		return errLineExists()
+	}
 	return nil
 }
 

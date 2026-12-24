@@ -164,8 +164,8 @@ func TestBOMTotals(t *testing.T) {
 	if got := w.getItem(tr.p401).JSON(t)["material"].(m)["id"]; got != pla {
 		t.Fatalf("item material changed to %v", got)
 	}
-	// An override on an assembly cannot give it spares.
-	w.status(w.putOverride("6083", "23", "item", tr.a200, m{"spares": 5}, apitest.Header("If-None-Match", "*")), 201)
+	// An assembly has no override and no spares.
+	w.code(w.putOverride("6083", "23", "item", tr.a200, m{"spares": 5}, apitest.Header("If-None-Match", "*")), 400, "invalid_request")
 	items, _, _ = w.totals("6083", "23")
 	wantRow(t, items["A-0200"], 2, 0, "none")
 	// Custom parts: override only, 6 + 2.
@@ -246,8 +246,10 @@ func TestBOMOverrides(t *testing.T) {
 	w.createProject("6083", "24", nil)
 	other := str(w.mkItem("6083", "24", "part", w.topID("6083", "24"), "X")["id"])
 	bad(w.putOverride("6083", "23", "item", other, m{"spares": 1}, create), "targetId", "not_found")
+	// Assemblies have no override.
+	bad(w.putOverride("6083", "23", "item", tr.a200, m{"spares": 1}, create), "targetId", "invalid")
+	bad(w.putOverride("6083", "23", "item", tr.a200, m{"materialId": pla}, create), "targetId", "invalid")
 	// materialId is for parts, and must be an active material.
-	bad(w.putOverride("6083", "23", "item", tr.a200, m{"materialId": pla}, create), "materialId", "invalid")
 	bad(w.putOverride("6083", "23", "custom", str(cp["id"]), m{"materialId": pla}, create), "materialId", "invalid")
 	bad(w.putOverride("6083", "23", "partbook", pbA, m{"materialId": pla}, create), "materialId", "invalid")
 	bad(w.putOverride("6083", "23", "item", tr.p401, m{"materialId": "nope"}, create), "materialId", "not_found")
@@ -270,7 +272,8 @@ func TestBOMOverrides(t *testing.T) {
 	// The same again is create-only: 412, and nothing is written.
 	w.code(w.putOverride("6083", "23", "item", tr.p401, m{"spares": 1}, create), 412, "version_conflict")
 	w.wantDraftVersion("6083", "23", 2)
-	w.status(w.putOverride("6083", "23", "item", tr.a200, m{"spares": 0}, create), 201)
+	second := str(w.mkItem("6083", "23", "part", tr.a200, "Second")["id"])
+	w.status(w.putOverride("6083", "23", "item", second, m{"spares": 0}, create), 201)
 	w.status(w.putOverride("6083", "23", "custom", str(cp["id"]), m{"spares": 1}, create), 201)
 	w.status(w.putOverride("6083", "23", "partbook", pbA, m{"spares": 1}, create), 201)
 	list := w.status(w.do("GET", bomPath("6083", "23")+"/overrides", w.admin, nil), 200).JSON(t)["items"].([]any)
@@ -325,14 +328,14 @@ func TestBOMOverrides(t *testing.T) {
 	w.status(w.putOverride("6083", "23", "item", tr.p401, m{"spares": nil, "materialId": nil}, apitest.IfMatch(`"1"`)), 204)
 
 	// DELETE.
-	w.code(w.do("DELETE", at("item", tr.a200), w.admin, nil, apitest.InvalidRequest()), 428, "if_match_required")
-	w.code(w.do("DELETE", at("item", tr.a200), w.admin, nil, apitest.IfMatch(`"9"`)), 412, "version_conflict")
+	w.code(w.do("DELETE", at("item", second), w.admin, nil, apitest.InvalidRequest()), 428, "if_match_required")
+	w.code(w.do("DELETE", at("item", second), w.admin, nil, apitest.IfMatch(`"9"`)), 412, "version_conflict")
 	before := draftVersion(t, w)
-	w.status(w.do("DELETE", at("item", tr.a200), w.admin, nil, apitest.IfMatch(`"1"`)), 204)
+	w.status(w.do("DELETE", at("item", second), w.admin, nil, apitest.IfMatch(`"1"`)), 204)
 	if draftVersion(t, w) != before+1 {
 		t.Fatal("delete did not bump the draft")
 	}
-	w.code(w.do("DELETE", at("item", tr.a200), w.admin, nil, apitest.IfMatch(`"1"`)), 404, "not_found")
+	w.code(w.do("DELETE", at("item", second), w.admin, nil, apitest.IfMatch(`"1"`)), 404, "not_found")
 }
 
 func draftVersion(t *testing.T, w *world) float64 {
@@ -571,7 +574,7 @@ func TestBOMTotalsPerformance500Lines(t *testing.T) {
 	// top, 100 lines from the assemblies to their parts, 290 lines to partbook
 	// and custom parts = 500 lines.
 	var asms [][]string
-	var all []string
+	var parts []string
 	for i := 0; i < 10; i++ {
 		a := str(w.mkItem("6083", "23", "assembly", top, fmt.Sprintf("Asm %d", i))["id"])
 		row := []string{a}
@@ -580,7 +583,7 @@ func TestBOMTotalsPerformance500Lines(t *testing.T) {
 			row = append(row, str(p["id"]))
 		}
 		asms = append(asms, row)
-		all = append(all, row...)
+		parts = append(parts, row[1:]...)
 	}
 	var customs []string
 	for i := 0; i < 10; i++ {
@@ -613,7 +616,7 @@ func TestBOMTotalsPerformance500Lines(t *testing.T) {
 		t.Fatalf("%d lines", n)
 	}
 	w.mkRule("6083", "23", ruleBody("material", pla, 0.2, 1, 1))
-	for _, id := range all[:30] {
+	for _, id := range parts[:30] {
 		w.status(w.putOverride("6083", "23", "item", id, m{"spares": 1}, apitest.Header("If-None-Match", "*")), 201)
 	}
 	// A draft version for the ETag.

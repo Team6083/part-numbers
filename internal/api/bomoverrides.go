@@ -125,17 +125,20 @@ func (a *App) checkOverrideTarget(ctx context.Context, projectID, kind, id strin
 			return httpx.InvalidRequest("Request validation failed.", *targetField(httpx.FieldNotFound, "Item not found in this project."))
 		case err != nil:
 			return err
-		case it.Type != store.ItemTypePart && it.Type != store.ItemTypeAssembly:
-			return httpx.InvalidRequest("Request validation failed.", *targetField(httpx.FieldInvalid, "Only parts and assemblies can have an override."))
+		case it.Type != store.ItemTypePart:
+			return httpx.InvalidRequest("Request validation failed.", *targetField(httpx.FieldInvalid, "Only parts can have an override."))
 		}
-		isPart = it.Type == store.ItemTypePart
+		isPart = true
 	case store.ChildCustom:
-		n, err := a.Store.CustomParts().CountDocuments(ctx, bson.M{"_id": id, "projectId": projectID})
-		if err != nil {
-			return err
-		}
-		if n == 0 {
+		var cp store.CustomPart
+		err := a.Store.CustomParts().FindOne(ctx, bson.M{"_id": id, "projectId": projectID}).Decode(&cp)
+		switch {
+		case isNoDocs(err):
 			return httpx.InvalidRequest("Request validation failed.", *targetField(httpx.FieldNotFound, "Custom part not found in this project."))
+		case err != nil:
+			return err
+		case cp.LinkedPartbookID != nil:
+			return errCustomPartLinked()
 		}
 	}
 	if m := in.MaterialID.Value; m != nil {

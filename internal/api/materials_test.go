@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -116,4 +117,51 @@ func TestMaterialLifecycle(t *testing.T) {
 		t.Fatalf("%v", got)
 	}
 	w.code(w.do("GET", "/materials?status=gone", alice, nil, apitest.InvalidRequest()), 400, "invalid_request")
+}
+
+func TestMaterialAudit(t *testing.T) {
+	w := newWorld(t, nil)
+	pla := w.mkMaterial("PLA", m{"sortOrder": 2})
+	id := str(pla["id"])
+
+	type change struct {
+		Field    string
+		From, To any
+	}
+	records := func(action string) (out [][]change) {
+		t.Helper()
+		for _, l := range w.auditLines(`"action":"`+action+`"`, id) {
+			var rec struct {
+				Actor, ObjectType, ObjectID string
+				Changes                     []change
+			}
+			if err := json.Unmarshal([]byte(l), &rec); err != nil {
+				t.Fatal(err)
+			}
+			if rec.Actor != "root" || rec.ObjectType != "material" || rec.ObjectID != id {
+				t.Fatalf("%s", l)
+			}
+			out = append(out, rec.Changes)
+		}
+		return out
+	}
+	want := "[[{name <nil> PLA} {status <nil> active} {sortOrder <nil> 2}]]"
+	if got := str(records("material_create")); got != want {
+		t.Fatalf("create: %s", got)
+	}
+
+	// No change and a refused change are not audited.
+	w.status(w.matCall(w.admin, id, m{"name": "PLA", "sortOrder": 2}), 200)
+	w.mkMaterial("Brass", nil)
+	w.code(w.matCall(w.admin, id, m{"name": "brass"}), 409, "material_exists")
+	if got := records("material_update"); len(got) != 0 {
+		t.Fatalf("%v", got)
+	}
+
+	// Only the changed fields are listed.
+	w.status(w.matCall(w.admin, id, m{"name": "PLA+", "sortOrder": 2, "status": "retired"}), 200)
+	want = "[[{name PLA PLA+} {status active retired}]]"
+	if got := str(records("material_update")); got != want {
+		t.Fatalf("update: %s", got)
+	}
 }

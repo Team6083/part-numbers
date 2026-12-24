@@ -104,8 +104,8 @@ func New(t *testing.T, opts ...Option) *Env {
 	if o.partbook {
 		pb = testutil.NewPartbook(t, iss)
 		env = map[string]string{
-			"PARTBOOK_BASE_URL": pb.URL, "PARTBOOK_CLIENT_ID": testutil.PartbookClientID,
-			"PARTBOOK_CLIENT_SECRET": testutil.PartbookClientSecret,
+			"PARTBOOK_BASE_URL": pb.URL, "OIDC_SERVICE_CLIENT_ID": testutil.ServiceClientID,
+			"OIDC_SERVICE_CLIENT_SECRET": testutil.ServiceClientSecret,
 		}
 		maps.Copy(env, o.env)
 	}

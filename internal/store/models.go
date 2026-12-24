@@ -67,8 +67,9 @@ type Project struct {
 	// SchemeState belongs to the numbering scheme; only scheme code reads or
 	// writes it.
 	SchemeState bson.M `bson:"schemeState" json:"-"`
-	// TreeVersion increases on every tree change, and when an item line is
-	// added to the BOM (so that it conflicts with concurrent tree changes).
+	// TreeVersion increases on every tree change, when an item line is added
+	// to the BOM and when a part gets a new source (the last two so that they
+	// conflict with concurrent tree changes).
 	TreeVersion int64 `bson:"treeVersion" json:"-"`
 	// Version is the ETag version of the project settings document.
 	Version   int64     `bson:"version" json:"version"`

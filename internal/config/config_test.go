@@ -94,8 +94,8 @@ func TestAllErrorsCollected(t *testing.T) {
 	}
 	for _, want := range []string{"MONGO_URI is required", "OIDC_AUDIENCE is required", "ADMIN_ROLES is required",
 		"LOG_LEVEL", "SHUTDOWN_TIMEOUT", "OIDC_CLOCK_SKEW", "PUBLIC_PROJECTS_ENABLED", "PLATFORM_MODE",
-		"wildcards", "not an origin", "ALLOWED_ROLES", "OIDC_ISSUER", "PARTBOOK_BASE_URL", "PARTBOOK_CLIENT_ID",
-		"PARTBOOK_CLIENT_SECRET", "PARTBOOK_TIMEOUT"} {
+		"wildcards", "not an origin", "ALLOWED_ROLES", "OIDC_ISSUER", "PARTBOOK_BASE_URL", "OIDC_SERVICE_CLIENT_ID",
+		"OIDC_SERVICE_CLIENT_SECRET", "PARTBOOK_TIMEOUT"} {
 		found := false
 		for _, p := range ce.Problems {
 			if strings.Contains(p, want) {
@@ -158,15 +158,15 @@ func TestPartbookSettings(t *testing.T) {
 	}
 	m := valid()
 	m["PARTBOOK_BASE_URL"] = "https://partbook.example.com/api/v1"
-	m["PARTBOOK_CLIENT_SECRET"] = "hush-hush"
-	if _, err := Load(env(m)); err == nil || !strings.Contains(err.Error(), "PARTBOOK_CLIENT_ID is required") ||
+	m["OIDC_SERVICE_CLIENT_SECRET"] = "hush-hush"
+	if _, err := Load(env(m)); err == nil || !strings.Contains(err.Error(), "OIDC_SERVICE_CLIENT_ID is required") ||
 		strings.Contains(err.Error(), "hush-hush") {
 		t.Fatalf("err = %v", err)
 	}
-	m["PARTBOOK_CLIENT_ID"] = "part-numbers-svc"
+	m["OIDC_SERVICE_CLIENT_ID"] = "part-numbers-svc"
 	m["PARTBOOK_TIMEOUT"] = "2s"
 	c, err = Load(env(m))
-	if err != nil || c.PartbookTimeout != 2*time.Second || c.PartbookClientSecret != "hush-hush" {
+	if err != nil || c.PartbookTimeout != 2*time.Second || c.ServiceClientSecret != "hush-hush" {
 		t.Fatalf("%v %+v", err, c)
 	}
 	attrs := func(c *Config) string {
@@ -176,11 +176,11 @@ func TestPartbookSettings(t *testing.T) {
 		}
 		return sb.String()
 	}
-	if out := attrs(c); strings.Contains(out, "hush-hush") || !strings.Contains(out, "PARTBOOK_CLIENT_SECRET=set") {
+	if out := attrs(c); strings.Contains(out, "hush-hush") || !strings.Contains(out, "OIDC_SERVICE_CLIENT_SECRET=set") {
 		t.Fatalf("secret not masked:\n%s", out)
 	}
 	c, err = Load(env(valid()))
-	if err != nil || !strings.Contains(attrs(c), "PARTBOOK_CLIENT_SECRET=unset") {
+	if err != nil || !strings.Contains(attrs(c), "OIDC_SERVICE_CLIENT_SECRET=unset") {
 		t.Fatalf("%v", err)
 	}
 }

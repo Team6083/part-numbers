@@ -467,6 +467,10 @@ paths:
         moves assemblies with `parentId`. A violation of the `sourceId`, `materialId`
         or `revision` rules is 400 `invalid_request` with a field error on that field.
         Those fields are not tree changes.
+        A part and the multibody part its `sourceId` names stay under one assembly: a
+        move that would separate them, in either direction, is 409 `invalid_parent` and
+        `details.items` lists the items at the other end. To move such a part, clear
+        `sourceId` or set it to a multibody part under the new parent in the same request.
         `parentId` moves an active assembly under a new active parent (not itself or
         a descendant). Whether an item may change parent is decided by the numbering
         scheme; the `xxyy` scheme does not allow parts to move (400). The top-level
@@ -653,7 +657,9 @@ paths:
           `upstream_timeout` when it does not answer in time. Inactive parts are accepted.
 
         The assembly can use a given child only once (409 `line_exists`). Adding a line
-        increases the draft version.
+        increases the draft version. For a `partbook` line, everything else (400 and 409
+        `line_exists`) is checked before partbook is asked, so an invalid request is
+        answered the same while partbook is down.
       requestBody:
         required: true
         content:
@@ -1057,9 +1063,10 @@ paths:
         create with both fields `null` returns 400. A replace that changes nothing
         returns 200 with the unchanged `ETag`. Writes increase the draft version.
 
-        * `item`: the item must be a part or an assembly of this project (400, field
-          error on `targetId`). `materialId` is only allowed on a part.
-        * `custom`: the custom part must belong to this project (400).
+        * `item`: the item must be a part of this project (400, field error on
+          `targetId`; assemblies and multibody parts have no override).
+        * `custom`: the custom part must belong to this project (400) and not be linked
+          to partbook (409 `custom_part_linked`). `materialId` is not allowed.
         * `partbook`: `targetId` must be 24 lower case hexadecimal characters (400);
           partbook is not asked.
         * `materialId` must be an active material (400, field error on `materialId`).
@@ -1098,6 +1105,13 @@ paths:
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/NotFound"}
         "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "409":
+          description: "Business conflict, `custom_part_linked`: the custom part is linked to partbook."
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ErrorResponse"}
+              examples:
+                custom_part_linked: {$ref: "#/components/examples/CustomPartLinked"}
         "412": {$ref: "#/components/responses/TreeConflict"}
         "413": {$ref: "#/components/responses/PayloadTooLarge"}
         "428": {$ref: "#/components/responses/PreconditionRequired"}
@@ -1588,7 +1602,7 @@ paths:
       tags: [Materials]
       operationId: createMaterial
       summary: Add a material (server admin)
-      description: New materials are `active`. `sortOrder` defaults to 0.
+      description: New materials are `active`. `sortOrder` defaults to 0. Writes the audit record `material_create`.
       requestBody:
         required: true
         content:
@@ -1618,7 +1632,7 @@ paths:
       tags: [Materials]
       operationId: updateMaterial
       summary: Rename, retire or reorder a material (server admin)
-      description: Materials cannot be deleted, only retired. A retired material cannot be chosen for an item, but items that already have it keep it.
+      description: Materials cannot be deleted, only retired. A retired material cannot be chosen for an item, but items that already have it keep it. A change writes the audit record `material_update`.
       parameters:
         - {$ref: "#/components/parameters/IfMatch"}
       requestBody:
@@ -2630,6 +2644,10 @@ components:
               type: array
               description: "`bom_conflict` only: the BOM lines the move would break."
               items: {$ref: "#/components/schemas/BomConflictLine"}
+            items:
+              type: array
+              description: "`invalid_parent` for a part and its source only: ids of the items the move would leave behind."
+              items: {type: string}
     BomConflictLine:
       type: object
       required: [lineId, parentItemId, childItemId]
@@ -2677,7 +2695,7 @@ components:
       summary: The scheme has no number left.
       value: {error: {code: numbers_exhausted, message: No more numbers can be allocated under this parent.}}
     InvalidParent:
-      summary: The new parent is obsolete, or the move would create a cycle.
+      summary: The new parent is obsolete, the move would create a cycle, or it would separate a part from its source.
       value: {error: {code: invalid_parent, message: The parent must be an active assembly and not a descendant of the item.}}
     HasActiveChildren:
       summary: The assembly still has active children.

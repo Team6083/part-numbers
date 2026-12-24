@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/team6083/part-numbers/internal/testutil/apitest"
@@ -360,9 +361,16 @@ func TestItemRefsPermissionsAndVersions(t *testing.T) {
 	if got["sourceId"] != mb || got["revision"] != float64(2) || got["material"].(map[string]any)["id"] != mat["id"] || etag(r) != `"2"` {
 		t.Fatalf("%v", got)
 	}
-	if w.projectDoc("6083", "23").TreeVersion != tv {
-		t.Fatal("editing sourceId, materialId or revision is not a tree change")
+	// A new source counts as one write of the tree (it must conflict with a
+	// concurrent move); materialId and revision do not.
+	if got := w.projectDoc("6083", "23").TreeVersion; got != tv+1 {
+		t.Fatalf("treeVersion %d after setting a source, want %d", got, tv+1)
 	}
+	w.status(w.patchItem(p, m{"sourceId": mb, "revision": 3}), 200)
+	if w.projectDoc("6083", "23").TreeVersion != tv+1 {
+		t.Fatal("editing materialId or revision is not a tree change")
+	}
+	r = w.status(w.patchItem(p, m{"revision": 2}), 200)
 	// A stale ETag still fails.
 	w.code(w.do("PATCH", "/items/"+p, editor, m{"revision": 5}, apitest.IfMatch(`"1"`)), 412, "version_conflict")
 	w.code(w.do("PATCH", "/items/"+p, editor, m{"revision": 5}, apitest.InvalidRequest()), 428, "if_match_required")
@@ -387,5 +395,97 @@ func TestItemRefsPermissionsAndVersions(t *testing.T) {
 	}
 	if !strings.HasPrefix(str(li["P-0102"]["partNumber"]), "6083-23-") {
 		t.Fatal("unexpected part number")
+	}
+}
+
+func TestReparentKeepsSourcePairs(t *testing.T) {
+	w := newWorldWith(t, nil, apitest.WithSerialScheme())
+	w.createOrg("sr")
+	w.createProject("sr", "1", m{"scheme": "serial"})
+	top := w.topID("sr", "1")
+	mk := func(typ, parent, name string, extra m) string {
+		t.Helper()
+		return str(w.status(w.mkWith("sr", "1", typ, parent, name, extra), 201).JSON(t)["id"])
+	}
+	a1, a2 := mk("assembly", top, "A1", nil), mk("assembly", top, "A2", nil)
+	mb := mk("multibody", a1, "MB", nil)
+	mb2 := mk("multibody", a2, "MB2", nil)
+	p1 := mk("part", a1, "P1", m{"sourceId": mb})
+	p2 := mk("part", a1, "P2", m{"sourceId": mb})
+	free := mk("part", a1, "Free", nil)
+
+	refused := func(id string, body m, items ...string) {
+		t.Helper()
+		before := w.getItem(id)
+		tv := w.projectDoc("sr", "1").TreeVersion
+		r := w.code(w.patchItem(id, body), 409, "invalid_parent")
+		got := r.JSON(t)["error"].(map[string]any)["details"].(map[string]any)["items"]
+		if str(got) != str(items) {
+			t.Fatalf("details.items = %v, want %v", got, items)
+		}
+		if etag(w.getItem(id)) != etag(before) || w.projectDoc("sr", "1").TreeVersion != tv {
+			t.Fatal("a refused move wrote something")
+		}
+	}
+	// A part cannot leave its source, nor the source its parts.
+	refused(p1, m{"parentId": a2}, mb)
+	refused(p1, m{"parentId": a2, "name": "x"}, mb)
+	refused(mb, m{"parentId": a2}, p1, p2)
+	// An obsolete part still refers to its source.
+	w.status(w.obsolete(p2), 200)
+	refused(mb, m{"parentId": a2}, p1, p2)
+
+	// Parts and multibody parts without a reference move freely.
+	w.status(w.patchItem(free, m{"parentId": a2}), 200)
+	w.status(w.patchItem(mb2, m{"parentId": a1}), 200)
+	w.status(w.patchItem(mb2, m{"parentId": a2}), 200)
+	// Naming the current parent is not a move.
+	w.status(w.patchItem(mb, m{"parentId": a1}), 200)
+
+	// A request that sets sourceId too is judged by the new value.
+	if c := w.code(w.patchItem(p1, m{"parentId": a2, "sourceId": mb}), 400, "invalid_request").FieldErrors()["sourceId"]; c != "invalid" {
+		t.Fatalf("%q", c)
+	}
+	moved := w.status(w.patchItem(p1, m{"parentId": a2, "sourceId": mb2}), 200).JSON(t)
+	if moved["sourceId"] != mb2 || moved["folderPath"] != "sr-1-000002" {
+		t.Fatalf("%v", moved)
+	}
+	// The source can follow once no part refers to it any more.
+	refused(mb, m{"parentId": a2}, p2)
+	w.status(w.patchItem(p2, m{"sourceId": nil}), 200)
+	w.status(w.patchItem(mb, m{"parentId": a2}), 200)
+	// And a part can leave when the request clears the reference.
+	if got := w.status(w.patchItem(p1, m{"parentId": a1, "sourceId": nil}), 200).JSON(t); got["sourceId"] != nil {
+		t.Fatalf("%v", got)
+	}
+}
+
+// Setting a source while the source is being moved never separates the two.
+func TestReparentRacesSourceChange(t *testing.T) {
+	w := newWorldWith(t, nil, apitest.WithSerialScheme())
+	w.createOrg("sr")
+	w.createProject("sr", "1", m{"scheme": "serial"})
+	top := w.topID("sr", "1")
+	a1 := str(w.mkItem("sr", "1", "assembly", top, "A1")["id"])
+	a2 := str(w.mkItem("sr", "1", "assembly", top, "A2")["id"])
+	for i := range 10 {
+		mb := str(w.mkItem("sr", "1", "multibody", a1, "MB"+str(i))["id"])
+		p := str(w.mkItem("sr", "1", "part", a1, "P"+str(i))["id"])
+		mbTag, pTag := etag(w.getItem(mb)), etag(w.getItem(p))
+		var wg sync.WaitGroup
+		wg.Add(2)
+		var move, link *apitest.Resp
+		go func() {
+			defer wg.Done()
+			move = w.do("PATCH", "/items/"+mb, w.admin, m{"parentId": a2}, apitest.IfMatch(mbTag))
+		}()
+		go func() {
+			defer wg.Done()
+			link = w.do("PATCH", "/items/"+p, w.admin, m{"sourceId": mb}, apitest.IfMatch(pTag))
+		}()
+		wg.Wait()
+		if (move.Status == 200) == (link.Status == 200) {
+			t.Fatalf("move %d %s, link %d %s: want exactly one to succeed", move.Status, move.Body, link.Status, link.Body)
+		}
 	}
 }

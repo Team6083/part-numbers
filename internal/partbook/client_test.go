@@ -44,8 +44,8 @@ func newEnv(t *testing.T) *env {
 
 func (e *env) client(mods ...func(*partbook.Options)) *partbook.Client {
 	o := partbook.Options{
-		BaseURL: e.pb.URL, Issuer: e.iss.URL, ClientID: testutil.PartbookClientID,
-		ClientSecret: testutil.PartbookClientSecret, Now: func() time.Time { return e.now },
+		BaseURL: e.pb.URL, Issuer: e.iss.URL, ClientID: testutil.ServiceClientID,
+		ClientSecret: testutil.ServiceClientSecret, Now: func() time.Time { return e.now },
 	}
 	for _, m := range mods {
 		m(&o)
@@ -96,7 +96,7 @@ func TestErrors(t *testing.T) {
 		if !errors.Is(err, kind) {
 			t.Fatalf("err = %v, want %v", err, kind)
 		}
-		if strings.Contains(err.Error(), testutil.PartbookClientSecret) || strings.Contains(err.Error(), "eyJ") {
+		if strings.Contains(err.Error(), testutil.ServiceClientSecret) || strings.Contains(err.Error(), "eyJ") {
 			t.Fatalf("error leaks a credential: %v", err)
 		}
 	}
