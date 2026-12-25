@@ -147,10 +147,14 @@ type SnapshotPurchased struct {
 // again to those who manage the link; it only guards data in the same
 // database. It must never be logged.
 type BOMShareLink struct {
-	ID        string    `bson:"_id"`
-	Token     string    `bson:"token"`
-	ProjectID string    `bson:"projectId"`
-	ReleaseID string    `bson:"releaseId"`
-	CreatedBy Actor     `bson:"createdBy"`
-	CreatedAt time.Time `bson:"createdAt"`
+	ID string `bson:"_id"`
+	// TokenHash finds the link of a token. Queries can end up in the logs of
+	// MongoDB, so the token itself is never part of one.
+	TokenHash []byte `bson:"tokenHash"`
+	// TokenSealed is the encrypted token, for showing the link again.
+	TokenSealed []byte    `bson:"tokenSealed"`
+	ProjectID   string    `bson:"projectId"`
+	ReleaseID   string    `bson:"releaseId"`
+	CreatedBy   Actor     `bson:"createdBy"`
+	CreatedAt   time.Time `bson:"createdAt"`
 }

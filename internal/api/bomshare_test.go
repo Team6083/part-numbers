@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"bytes"
 	"net/http"
 	"strings"
 	"sync"
@@ -35,6 +36,14 @@ func newShareWorld(t *testing.T, env map[string]string) *world {
 }
 
 func sharingOn() map[string]string { return map[string]string{"SHARE_LINKS_ENABLED": "true"} }
+
+// revoke deletes the current link of release no of 6083/23.
+func (w *world) revoke(no string) {
+	w.t.Helper()
+	link := shareLinkPath("6083", "23", no)
+	tag := etag(w.status(w.do("GET", link, w.admin, nil), 200))
+	w.status(w.do("DELETE", link, w.admin, nil, apitest.IfMatch(tag)), 204)
+}
 
 // share creates the link of release no of 6083/23 and returns its token.
 func (w *world) share(no string) string {
@@ -71,16 +80,17 @@ func TestShareLinkManagement(t *testing.T) {
 	w.bind("/projects/6083/23", "user", "a", "admin")
 	link := shareLinkPath("6083", "23", "1")
 
+	tag := apitest.IfMatch(`"none"`) // only DELETE looks at it
 	w.code(w.do("GET", link, admin, nil), 404, "not_found")
-	w.code(w.do("DELETE", link, admin, nil), 404, "not_found")
+	w.code(w.do("DELETE", link, admin, nil, tag), 404, "not_found")
 	for _, method := range []string{"POST", "GET", "DELETE"} {
-		w.code(w.do(method, link, viewer, nil), 403, "forbidden")
-		w.code(w.do(method, link, editor, nil), 403, "forbidden")
-		w.code(w.do(method, link, stranger, nil), 404, "not_found")
-		w.code(w.do(method, link, "", nil), 401, "unauthenticated")
-		w.code(w.do(method, shareLinkPath("6083", "23", "2"), admin, nil), 404, "not_found")
+		w.code(w.do(method, link, viewer, nil, tag), 403, "forbidden")
+		w.code(w.do(method, link, editor, nil, tag), 403, "forbidden")
+		w.code(w.do(method, link, stranger, nil, tag), 404, "not_found")
+		w.code(w.do(method, link, "", nil, tag), 401, "unauthenticated")
+		w.code(w.do(method, shareLinkPath("6083", "23", "2"), admin, nil, tag), 404, "not_found")
 		for _, bad := range []string{"0", "-1", "x", "1.5"} {
-			w.code(w.do(method, shareLinkPath("6083", "23", bad), admin, nil, apitest.InvalidRequest()), 404, "not_found")
+			w.code(w.do(method, shareLinkPath("6083", "23", bad), admin, nil, tag, apitest.InvalidRequest()), 404, "not_found")
 		}
 	}
 	if w.linkCount() != 0 {
@@ -93,7 +103,7 @@ func TestShareLinkManagement(t *testing.T) {
 	if len(token) != 43 || strings.ContainsAny(token, "+/=") {
 		t.Fatalf("token %q", token)
 	}
-	if body["createdBy"].(m)["id"] != "a" || body["createdAt"] == nil || r.Header.Get("ETag") != "" {
+	if body["createdBy"].(m)["id"] != "a" || body["createdAt"] == nil || etag(r) == "" {
 		t.Fatalf("%s %v", r.Body, r.Header)
 	}
 	if got := r.Header.Get("Location"); got != "/api/v1"+link {
@@ -101,13 +111,13 @@ func TestShareLinkManagement(t *testing.T) {
 	}
 	w.code(w.do("POST", link, admin, nil), 409, "share_link_exists")
 	w.code(w.do("POST", link, w.admin, nil), 409, "share_link_exists")
-	if got := w.status(w.do("GET", link, w.admin, nil), 200); string(got.Body) != string(r.Body) {
-		t.Fatalf("GET %s, created %s", got.Body, r.Body)
+	if got := w.status(w.do("GET", link, w.admin, nil), 200); string(got.Body) != string(r.Body) || etag(got) != etag(r) {
+		t.Fatalf("GET %s %s, created %s %s", got.Body, etag(got), r.Body, etag(r))
 	}
 	w.status(w.do("GET", sharedPath(token), "", nil), 200)
 
-	w.status(w.do("DELETE", link, admin, nil), 204)
-	w.code(w.do("DELETE", link, admin, nil), 404, "not_found")
+	w.status(w.do("DELETE", link, admin, nil, apitest.IfMatch(etag(r))), 204)
+	w.code(w.do("DELETE", link, admin, nil, apitest.IfMatch(etag(r))), 404, "not_found")
 	w.code(w.do("GET", link, admin, nil), 404, "not_found")
 	w.code(w.do("GET", sharedPath(token), "", nil), 404, "not_found")
 
@@ -233,7 +243,7 @@ func TestShareLinksDisabled(t *testing.T) {
 	w.status(w.do("GET", sharedPath(token), "", nil), 200)
 
 	w.env.Handler = off
-	w.status(w.do("DELETE", link, w.admin, nil), 204)
+	w.revoke("1")
 	w.env.Handler = router(true)
 	w.code(w.do("GET", sharedPath(token), "", nil), 404, "not_found")
 	w.noToken(token)
@@ -244,16 +254,25 @@ func TestShareLinkArchivedOrg(t *testing.T) {
 	_, tag := w.draft("6083", "23")
 	w.status(w.release(w.admin, tag, m{}), 201)
 	token := w.share("1")
+	editor, admin := w.signIn("e"), w.signIn("a")
+	w.bind("/projects/6083/23", "user", "e", "editor")
+	w.bind("/projects/6083/23", "user", "a", "admin")
 	org := w.status(w.do("GET", "/orgs/6083", w.admin, nil), 200)
 	w.status(w.do("POST", "/orgs/6083/archive", w.admin, nil, apitest.IfMatch(etag(org))), 200)
 
 	w.code(w.do("POST", shareLinkPath("6083", "23", "2"), w.admin, nil), 409, "org_archived")
-	w.code(w.do("DELETE", shareLinkPath("6083", "23", "1"), w.admin, nil), 409, "org_archived")
-	w.status(w.do("GET", shareLinkPath("6083", "23", "1"), w.admin, nil), 200)
+	tag = etag(w.status(w.do("GET", shareLinkPath("6083", "23", "1"), w.admin, nil), 200))
 	w.status(w.do("GET", sharedPath(token), "", nil), 200)
 	if w.linkCount() != 1 {
 		t.Fatal("links changed")
 	}
+
+	// A leaked link can be revoked, by a project admin too, but not replaced.
+	w.code(w.do("DELETE", shareLinkPath("6083", "23", "1"), editor, nil, apitest.IfMatch(tag)), 403, "forbidden")
+	w.code(w.do("DELETE", shareLinkPath("6083", "23", "1"), admin, nil, apitest.IfMatch(`"1"`)), 412, "version_conflict")
+	w.status(w.do("DELETE", shareLinkPath("6083", "23", "1"), admin, nil, apitest.IfMatch(tag)), 204)
+	w.code(w.do("GET", sharedPath(token), "", nil), 404, "not_found")
+	w.code(w.do("POST", shareLinkPath("6083", "23", "1"), admin, nil), 409, "org_archived")
 }
 
 // Concurrent creates of one link: exactly one succeeds.
@@ -285,8 +304,60 @@ func TestShareLinkConcurrentCreate(t *testing.T) {
 		if won != 1 || w.linkCount() != 1 {
 			t.Fatalf("round %d: %d succeeded, %d links", i, won, w.linkCount())
 		}
-		w.status(w.do("DELETE", link, w.admin, nil), 204)
+		w.revoke("1")
 	}
+}
+
+func TestShareLinkRevokePrecondition(t *testing.T) {
+	w := newShareWorld(t, sharingOn())
+	link := shareLinkPath("6083", "23", "1")
+	first := etag(w.status(w.do("POST", link, w.admin, nil), 201))
+
+	w.code(w.do("DELETE", link, w.admin, nil, apitest.InvalidRequest()), 428, "if_match_required")
+	w.code(w.do("DELETE", link, w.admin, nil, apitest.IfMatch("*")), 428, "if_match_required")
+	w.code(w.do("DELETE", link, w.admin, nil, apitest.IfMatch("x")), 400, "invalid_request")
+	for _, stale := range []string{"W/" + first, `"1"`, `""`} {
+		w.code(w.do("DELETE", link, w.admin, nil, apitest.IfMatch(stale)), 412, "version_conflict")
+	}
+
+	// A repeated revoke does not reach the link that replaced the revoked one.
+	w.status(w.do("DELETE", link, w.admin, nil, apitest.IfMatch(first)), 204)
+	r := w.status(w.do("POST", link, w.admin, nil), 201)
+	if etag(r) == first {
+		t.Fatal("same ETag again")
+	}
+	w.code(w.do("DELETE", link, w.admin, nil, apitest.IfMatch(first)), 412, "version_conflict")
+	w.status(w.do("GET", sharedPath(str(r.JSON(t)["token"])), "", nil), 200)
+	w.status(w.do("DELETE", link, w.admin, nil, apitest.IfMatch(etag(r))), 204)
+}
+
+// The token is not in the database, and a link whose token cannot be decrypted
+// still works and can be revoked.
+func TestShareLinkTokenStorage(t *testing.T) {
+	w := newShareWorld(t, sharingOn())
+	link := shareLinkPath("6083", "23", "1")
+	token := w.share("1")
+	raw, err := w.env.Store.BOMShareLinks().FindOne(t.Context(), bson.M{}).Raw()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(raw, []byte(token)) {
+		t.Fatal("the token is stored in the clear")
+	}
+
+	for name, key := range map[string][]byte{"unset": nil, "changed": bytes.Repeat([]byte{1}, 32)} {
+		cfg, deps := *w.env.Config, w.env.Deps
+		cfg.ShareLinkKey = key
+		deps.Config = &cfg
+		w.env.Handler = api.NewRouter(deps)
+		body := w.status(w.do("GET", link, w.admin, nil), 200).JSON(t)
+		if v, ok := body["token"]; !ok || v != nil {
+			t.Fatalf("%s: %v", name, body)
+		}
+		w.status(w.do("GET", sharedPath(token), "", nil), 200)
+	}
+	w.revoke("1")
+	w.code(w.do("GET", sharedPath(token), "", nil), 404, "not_found")
 }
 
 func expiredToken(tk *testutil.Token) {

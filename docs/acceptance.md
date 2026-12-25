@@ -69,7 +69,7 @@ Tests are in `internal/api/orgs_archive_test.go`.
 | The org prefix is set apart from the key, defaults to the key in uppercase and is validated; orgs stored without one use the default | `TestOrgPrefixCreateAndValidation`, `TestOrgWithoutStoredPrefix`; pure function: `TestOrgPrefix` (`internal/numbering/numbering_test.go`) |
 | Changing the org prefix affects only projects created later and is audited (`org_prefix_change`); a default prefix that is already used returns 409 `prefix_taken` | `TestOrgPrefixChange`, `TestOrgsSharingAPrefixCannotShareAProjectKey` |
 | Only a server admin archives and unarchives, with `If-Match`; repeating a call changes nothing; both are audited | `TestOrgArchiveLifecycle` |
-| Every write in an archived org returns 409 `org_archived`, for server admins too, while reads and lookups work; unarchiving restores writing | `TestArchivedOrgRefusesWritesAndAllowsReads` |
+| Every write in an archived org except revoking a share link returns 409 `org_archived`, for server admins too, while reads and lookups work; unarchiving restores writing | `TestArchivedOrgRefusesWritesAndAllowsReads` |
 
 ## Permissions
 
@@ -171,8 +171,10 @@ Share links (tests in `internal/api/bomshare_test.go`):
 | Anyone holding the token reads that release, of a `private` project too, without `releasedBy`; `Authorization` is ignored; no other release and not the draft can be reached; responses carry `Cache-Control: no-store`, `X-Robots-Tag: noindex` and `Referrer-Policy: no-referrer` | `TestShareLinkPublicRead` |
 | Unknown, malformed and revoked tokens give the same 404; a link created after a revoke has a new token | `TestShareLinkPublicRead`, `TestShareLinkManagement` |
 | With `SHARE_LINKS_ENABLED=false` creating returns 400 and links return 404, while reading and revoking them still works; links work again when it is turned on | `TestShareLinksDisabled` |
-| In an archived organization creating and revoking return 409 `org_archived` and the link still reads | `TestShareLinkArchivedOrg` |
+| In an archived organization creating returns 409 `org_archived`, an existing link still reads, and `bom:release` can revoke it | `TestShareLinkArchivedOrg` |
 | Creating and revoking write the audit log lines `bom_share_link_create` and `bom_share_link_delete`; the token appears in no log line | `TestShareLinkManagement` |
+| Every link has its own `ETag`; revoking without `If-Match` is 428, and with the tag of an earlier link 412, leaving the current link in place | `TestShareLinkRevokePrecondition` |
+| The database holds no readable token; after `SHARE_LINK_KEY` is changed or removed a link still reads and can be revoked, and its `token` is `null` | `TestShareLinkTokenStorage`, `TestShareLinkKey` (`internal/config`) |
 
 ## Numbering schemes
 

@@ -19,11 +19,14 @@ info:
       `if_match_required`; a stale or weak tag returns 412 `version_conflict`; a
       malformed header returns 400 `invalid_request` with `details.fields[].field`
       set to `If-Match`. Lists carry a read-only `version` on every entry.
+    * A share link has no version: its `ETag` is an opaque tag of that one link, which
+      revoking it must send as `If-Match`.
     * A modification that changes nothing is not written, does not bump the version
       and returns 200 with the unchanged `ETag` (the `If-Match` check still applies).
     * Every write to an archived organization or anything in it returns 409
       `org_archived`, after the permission checks and before `If-Match`; only
-      `/unarchive` makes it writable again.
+      `/unarchive` makes it writable again. The one exception is revoking a share
+      link, which still works.
     * Request bodies are limited to 1 MiB (413 `payload_too_large`). Unknown body
       fields and names with leading or trailing whitespace return 400.
     * Endpoints marked "anonymous read" also accept requests without a token when
@@ -1576,10 +1579,14 @@ paths:
       summary: The share link of a release (bom:release)
       description: |
         404 when the release has no link or does not exist. Works also when share
-        links are disabled, and in an archived organization.
+        links are disabled, and in an archived organization. `token` is null when the
+        server cannot decrypt it because its key was changed or removed; the link
+        itself keeps working and can be revoked.
       responses:
         "200":
           description: The link.
+          headers:
+            ETag: {$ref: "#/components/headers/ShareLinkETag"}
           content:
             application/json:
               schema: {$ref: "#/components/schemas/BomShareLink"}
@@ -1605,6 +1612,7 @@ paths:
           description: Created.
           headers:
             Location: {$ref: "#/components/headers/Location"}
+            ETag: {$ref: "#/components/headers/ShareLinkETag"}
           content:
             application/json:
               schema: {$ref: "#/components/schemas/BomShareLink"}
@@ -1627,14 +1635,22 @@ paths:
       tags: [BOM]
       operationId: deleteBomShareLink
       summary: Revoke the share link of a release (bom:release)
-      description: The token stops working at once. Works also when share links are disabled.
+      description: |
+        The token stops working at once. Works also when share links are disabled,
+        and in an archived organization.
+        `If-Match` is the `ETag` of the link, so repeating a revocation never revokes a
+        link created in the meantime (412).
+      parameters:
+        - {$ref: "#/components/parameters/IfMatch"}
       responses:
         "204": {description: Revoked.}
+        "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthenticated"}
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/NotFound"}
         "405": {$ref: "#/components/responses/MethodNotAllowed"}
-        "409": {$ref: "#/components/responses/OrgArchived"}
+        "412": {$ref: "#/components/responses/PreconditionFailed"}
+        "428": {$ref: "#/components/responses/PreconditionRequired"}
         "500": {$ref: "#/components/responses/InternalError"}
         "503": {$ref: "#/components/responses/ServiceUnavailable"}
   /shared/bom-releases/{token}:
@@ -1996,6 +2012,9 @@ components:
     ETag:
       description: Strong entity tag of the resource, its `version` in quotes, for example `"3"`.
       schema: {type: string, examples: ['"3"']}
+    ShareLinkETag:
+      description: Strong entity tag of the link. It is opaque, not a version, and every link has its own.
+      schema: {type: string, examples: ['"694d1c0f8a3e5b7c9d012345"']}
     Location:
       description: URL of the created resource.
       schema: {type: string}
@@ -2826,8 +2845,8 @@ components:
       required: [token, createdBy, createdAt]
       properties:
         token:
-          type: string
-          description: Secret that gives read access to the release.
+          type: [string, "null"]
+          description: Secret that gives read access to the release. Null when the server cannot decrypt it.
           examples: [3q2-7wN0c1kq8pV5mJ4rYb6tHfZsXaLdGeUiOoPnMwQvBk]
         createdBy: {$ref: "#/components/schemas/Actor"}
         createdAt: {type: string, format: date-time}

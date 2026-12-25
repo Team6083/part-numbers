@@ -45,6 +45,7 @@ func TestLoadOverrides(t *testing.T) {
 	m["LOG_LEVEL"] = "debug"
 	m["PUBLIC_PROJECTS_ENABLED"] = "TRUE"
 	m["SHARE_LINKS_ENABLED"] = "1"
+	m["SHARE_LINK_KEY"] = strings.Repeat("A", 43) + "="
 	m["METRICS_LISTEN_ADDR"] = "off"
 	m["ALLOWED_ROLES"] = " a , ,b:c "
 	m["CORS_ALLOWED_ORIGINS"] = "https://a.example.com, http://localhost:5173"
@@ -187,6 +188,35 @@ func TestPartbookSettings(t *testing.T) {
 	c, err = Load(env(valid()))
 	if err != nil || !strings.Contains(attrs(c), "OIDC_SERVICE_CLIENT_SECRET=unset") {
 		t.Fatalf("%v", err)
+	}
+}
+
+func TestShareLinkKey(t *testing.T) {
+	m := valid()
+	m["SHARE_LINKS_ENABLED"] = "true"
+	if _, err := Load(env(m)); err == nil || !strings.Contains(err.Error(), "SHARE_LINK_KEY is required") {
+		t.Fatalf("err = %v", err)
+	}
+	// A bad key stops startup also while share links are off.
+	m["SHARE_LINKS_ENABLED"] = "false"
+	for _, bad := range []string{"hush-hush", "aHVzaC1odXNo", strings.Repeat("A", 43)} {
+		m["SHARE_LINK_KEY"] = bad
+		if _, err := Load(env(m)); err == nil || !strings.Contains(err.Error(), "SHARE_LINK_KEY must be") ||
+			strings.Contains(err.Error(), bad) {
+			t.Errorf("%q: %v", bad, err)
+		}
+	}
+	key := "c2VjcmV0LXNlY3JldC1zZWNyZXQtc2VjcmV0LTMyYnk="
+	m["SHARE_LINK_KEY"] = key
+	c, err := Load(env(m))
+	if err != nil || len(c.ShareLinkKey) != 32 {
+		t.Fatalf("%v", err)
+	}
+	for _, a := range c.Attrs() {
+		v := a.Value.String()
+		if strings.Contains(v, key) || strings.Contains(v, string(c.ShareLinkKey)) || (a.Key == "SHARE_LINK_KEY" && v != "set") {
+			t.Fatalf("%s=%s", a.Key, v)
+		}
 	}
 }
 

@@ -25,7 +25,7 @@ import (
 //     private project look the same). With view but without the needed scope
 //     it is 403 forbidden.
 //  5. A write to anything in an archived org is 409 org_archived, for server
-//     admins too. Reads are not affected.
+//     admins too. Reads are not affected, and share links can be revoked.
 //
 // Typical use in a handler:
 //

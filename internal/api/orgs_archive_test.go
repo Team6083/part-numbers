@@ -231,6 +231,8 @@ var writesAllowedWhenArchived = []string{
 	"POST /orgs",                 // creates an org, outside the archived one
 	"POST /orgs/{org}/archive",   // idempotent
 	"POST /orgs/{org}/unarchive", // the way back
+	// A leaked link must be revocable: TestShareLinkArchivedOrg.
+	"DELETE /projects/{org}/{proj}/bom/releases/{releaseNo}/share-link",
 	// Global resources.
 	"POST /materials",
 	"PATCH /materials/{materialId}",
@@ -296,8 +298,6 @@ func TestArchivedOrgRefusesWritesAndAllowsReads(t *testing.T) {
 		"POST /projects/{org}/{proj}/bom/releases":               {bomp + "/releases", m{}},
 		"PATCH /projects/{org}/{proj}/bom/releases/{releaseNo}":  {bomp + "/releases/1", m{"label": "x"}},
 		"POST /projects/{org}/{proj}/bom/releases/{releaseNo}/share-link": {
-			bomp + "/releases/1/share-link", nil},
-		"DELETE /projects/{org}/{proj}/bom/releases/{releaseNo}/share-link": {
 			bomp + "/releases/1/share-link", nil},
 	}
 
