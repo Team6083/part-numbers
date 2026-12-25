@@ -54,18 +54,19 @@ type bomParentView struct {
 
 // bomChildView is what a line shows of its child. Which fields are present
 // depends on the kind: an item has partNumber, name, type and status; a custom
-// part has name, brand, model and linked; a partbook part has name, brand,
-// model, status and categoryId from the cache, and nothing if it was never
-// cached.
+// part has name, brand, model and linked; a partbook part has name, status,
+// categoryId and part from the cache (brand and model instead of part in a row
+// from before part existed), and nothing if it was never cached.
 type bomChildView struct {
-	PartNumber string  `json:"partNumber,omitempty"`
-	Name       string  `json:"name,omitempty"`
-	Type       string  `json:"type,omitempty"`
-	Status     string  `json:"status,omitempty"`
-	Brand      *string `json:"brand,omitempty"`
-	Model      *string `json:"model,omitempty"`
-	Linked     *bool   `json:"linked,omitempty"`
-	CategoryID string  `json:"categoryId,omitempty"`
+	PartNumber string                 `json:"partNumber,omitempty"`
+	Name       string                 `json:"name,omitempty"`
+	Type       string                 `json:"type,omitempty"`
+	Status     string                 `json:"status,omitempty"`
+	Brand      *string                `json:"brand,omitempty"`
+	Model      *string                `json:"model,omitempty"`
+	Linked     *bool                  `json:"linked,omitempty"`
+	CategoryID string                 `json:"categoryId,omitempty"`
+	Part       *store.PartbookDetails `json:"part,omitempty"`
 }
 
 type bomLineView struct {
@@ -144,7 +145,10 @@ func (a *App) lineViews(ctx context.Context, proj *store.Project, lines []store.
 			}
 		case store.ChildPartbook:
 			if c := cached[l.ChildID]; c != nil {
-				v.Child = bomChildView{Name: c.Name, Brand: &c.Brand, Model: &c.Model, Status: c.Status, CategoryID: c.CategoryID}
+				v.Child = bomChildView{
+					Name: c.Name, Brand: c.Brand, Model: c.Model, Status: c.Status, CategoryID: c.CategoryID,
+					Part: c.CurrentDetails(),
+				}
 			}
 		}
 		out[i] = v

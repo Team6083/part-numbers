@@ -146,10 +146,11 @@ func (a *App) totals(ctx context.Context, proj *store.Project, d *bomData, versi
 		am := res.Purchased[k]
 		v := store.TotalsPurchased{Kind: k.Kind, ID: k.ID, Total: am.Total, Spares: am.Spares, Required: am.Required, SpareSource: am.SpareSource}
 		if c := customByID[k.ID]; c != nil && k.Kind == store.ChildCustom {
-			v.Name, v.Brand, v.Model = c.Name, c.Brand, c.Model
+			v.Name, v.Brand, v.Model = c.Name, &c.Brand, &c.Model
 		}
 		if c := cached[k.ID]; c != nil && k.Kind == store.ChildPartbook {
 			v.Name, v.Brand, v.Model, v.Status, v.CategoryID = c.Name, c.Brand, c.Model, c.Status, c.CategoryID
+			v.Part = c.CurrentDetails()
 		}
 		out.Purchased = append(out.Purchased, v)
 	}

@@ -195,6 +195,12 @@ func TestBOMReleaseIsFrozen(t *testing.T) {
 		t.Fatal(got)
 	}
 	snap := rel["snapshot"].(m)
+	// The release read the parts again, so only the time of that differs.
+	for _, v := range []any{snap["totals"], wantTotals} {
+		p := v.(m)["purchased"].([]any)[0].(m)
+		wantDetails(t, p, "active")
+		delete(p["part"].(m), "fetchedAt")
+	}
 	if str(snap["totals"]) != str(wantTotals) {
 		t.Fatalf("totals %v\nwant %v", snap["totals"], wantTotals)
 	}
@@ -203,7 +209,7 @@ func TestBOMReleaseIsFrozen(t *testing.T) {
 			t.Fatalf("no %s in the snapshot", k)
 		}
 	}
-	for _, needle := range []string{"ratio:0.5", "targetName:Aluminium", "name:PLA+", "partNumber:6083-23-P-0401", "model:F-608", "url:https://example.com/s", "name:Plain bearing"} {
+	for _, needle := range []string{"ratio:0.5", "targetName:Aluminium", "name:PLA+", "partNumber:6083-23-P-0401", "mpn:F-608", "sku:SKU-608", "url:https://example.com/s", "name:Plain bearing"} {
 		if !strings.Contains(str(snap), needle) {
 			t.Errorf("snapshot lacks %q: %v", needle, snap)
 		}

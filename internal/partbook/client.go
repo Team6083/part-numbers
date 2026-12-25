@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/team6083/part-numbers/internal/httpx"
+	"github.com/team6083/part-numbers/internal/store"
 )
 
 var (
@@ -45,8 +46,8 @@ const (
 	DefaultTimeout = 5 * time.Second
 	// apiPath is where partbook's API is below its root.
 	apiPath = "/api/v1"
-	// maxBody bounds a partbook answer; the manufacturer-part list of a part
-	// is not paginated and part pages carry every parameter.
+	// maxBody bounds a partbook answer; the manufacturer and supplier parts
+	// of a part are not paginated and part pages carry every parameter.
 	maxBody = 8 << 20
 )
 
@@ -179,37 +180,48 @@ func setRequestID(req *http.Request) {
 // Part is what this service keeps about a partbook part.
 type Part struct {
 	ID         string
-	Name       string
-	Brand      string // company of the first active manufacturer part
-	Model      string // mpn of the first active manufacturer part
 	CategoryID string
 	// CategoryPath is the category ids from the top-level category down to
 	// CategoryID.
 	CategoryPath []string
-	Status       string // active or inactive
+	// Details has everything but FetchedAt.
+	Details store.PartbookDetails
 }
 
-// Memo remembers the categories and companies already read, so that one
-// request asks for each of them only once. It is not safe for concurrent use
-// and must not outlive the request.
+type category struct {
+	name string
+	path []string // ids from the top-level category down to this one
+}
+
+// Memo remembers the categories, companies and parameter names already read,
+// so that one request asks for each of them only once. It is not safe for
+// concurrent use and must not outlive the request.
 type Memo struct {
-	categories map[string][]string
+	categories map[string]category
 	companies  map[string]string
+	parameters map[string]string // template id -> name; nil until read
 }
 
 // NewMemo returns an empty memo.
 func NewMemo() *Memo {
-	return &Memo{categories: map[string][]string{}, companies: map[string]string{}}
+	return &Memo{categories: map[string]category{}, companies: map[string]string{}}
 }
 
 type partDoc struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	CategoryID string `json:"categoryId"`
-	Status     string `json:"status"`
+	ID          string  `json:"id"`
+	Name        string  `json:"name"`
+	Description string  `json:"description"`
+	CategoryID  string  `json:"categoryId"`
+	Unit        *string `json:"unit"`
+	Status      string  `json:"status"`
+	Parameters  []struct {
+		TemplateID string  `json:"templateId"`
+		Value      string  `json:"value"`
+		Unit       *string `json:"unit"`
+	} `json:"effectiveParameters"`
 }
 
-// FetchPart reads a part with its category path, brand and model. ErrNotFound
+// FetchPart reads a part with everything that is shown about it. ErrNotFound
 // means the part does not exist.
 func (c *Client) FetchPart(ctx context.Context, id string, memo *Memo) (*Part, error) {
 	if memo == nil {
@@ -219,7 +231,10 @@ func (c *Client) FetchPart(ctx context.Context, id string, memo *Memo) (*Part, e
 	if err := c.get(ctx, "/parts/"+url.PathEscape(id), &p); err != nil {
 		return nil, err
 	}
-	out := &Part{ID: id, Name: p.Name, CategoryID: p.CategoryID, Status: p.Status}
+	out := &Part{ID: id, CategoryID: p.CategoryID, Details: store.PartbookDetails{
+		Name: p.Name, Description: p.Description, Unit: p.Unit, Status: p.Status, Category: []string{},
+	}}
+	d := &out.Details
 
 	path, err := c.CategoryPath(ctx, p.CategoryID, memo)
 	switch {
@@ -228,24 +243,114 @@ func (c *Client) FetchPart(ctx context.Context, id string, memo *Memo) (*Part, e
 		path = []string{p.CategoryID}
 	case err != nil:
 		return nil, err
+	default:
+		for _, cid := range path {
+			cat, err := c.category(ctx, cid, memo)
+			if errors.Is(err, ErrNotFound) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			d.Category = append(d.Category, cat.name)
+		}
 	}
 	out.CategoryPath = path
 
-	var mps struct {
-		Items []struct {
-			CompanyID string `json:"companyId"`
-			MPN       string `json:"mpn"`
-		} `json:"items"`
-	}
-	if err := c.get(ctx, "/parts/"+url.PathEscape(id)+"/manufacturer-parts?status=active", &mps); err != nil {
+	if d.Parameters, err = c.parameters(ctx, &p, memo); err != nil {
 		return nil, err
 	}
-	if len(mps.Items) == 0 {
+	if d.ManufacturerParts, err = c.manufacturerParts(ctx, id, memo); err != nil {
+		return nil, err
+	}
+	if d.SupplierParts, err = c.supplierParts(ctx, id, memo); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// parameters names the effective parameter values of p. A value whose template
+// was created or deleted between the calls is left out.
+func (c *Client) parameters(ctx context.Context, p *partDoc, memo *Memo) ([]store.PartbookParameter, error) {
+	out := []store.PartbookParameter{}
+	if len(p.Parameters) == 0 {
 		return out, nil
 	}
-	out.Model = mps.Items[0].MPN
-	if out.Brand, err = c.companyName(ctx, mps.Items[0].CompanyID, memo); err != nil {
+	if memo.parameters == nil {
+		var list struct {
+			Items []struct {
+				ID   string `json:"id"`
+				Name string `json:"name"`
+			} `json:"items"`
+		}
+		if err := c.getList(ctx, "/parameter-templates", &list); err != nil {
+			return nil, err
+		}
+		memo.parameters = make(map[string]string, len(list.Items))
+		for _, t := range list.Items {
+			memo.parameters[t.ID] = t.Name
+		}
+	}
+	for _, v := range p.Parameters {
+		if name, ok := memo.parameters[v.TemplateID]; ok {
+			out = append(out, store.PartbookParameter{Name: name, Value: v.Value, Unit: v.Unit})
+		}
+	}
+	return out, nil
+}
+
+// manufacturerParts reads the active manufacturer parts of part id.
+func (c *Client) manufacturerParts(ctx context.Context, id string, memo *Memo) ([]store.PartbookManufacturerPart, error) {
+	var list struct {
+		Items []struct {
+			ID          string  `json:"id"`
+			CompanyID   string  `json:"companyId"`
+			MPN         string  `json:"mpn"`
+			URL         *string `json:"url"`
+			Description string  `json:"description"`
+		} `json:"items"`
+	}
+	if err := c.get(ctx, "/parts/"+url.PathEscape(id)+"/manufacturer-parts?status=active", &list); err != nil {
 		return nil, err
+	}
+	out := make([]store.PartbookManufacturerPart, len(list.Items))
+	for i, it := range list.Items {
+		company, err := c.companyName(ctx, it.CompanyID, memo)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = store.PartbookManufacturerPart{ID: it.ID, Company: company, MPN: it.MPN, URL: it.URL, Description: it.Description}
+	}
+	return out, nil
+}
+
+// supplierParts reads the active supplier parts of part id.
+func (c *Client) supplierParts(ctx context.Context, id string, memo *Memo) ([]store.PartbookSupplierPart, error) {
+	var list struct {
+		Items []struct {
+			ID                 string  `json:"id"`
+			CompanyID          string  `json:"companyId"`
+			SKU                *string `json:"sku"`
+			URL                *string `json:"url"`
+			PackQuantity       string  `json:"packQuantity"`
+			PackUnit           *string `json:"packUnit"`
+			ManufacturerPartID *string `json:"manufacturerPartId"`
+			Description        string  `json:"description"`
+		} `json:"items"`
+	}
+	if err := c.get(ctx, "/parts/"+url.PathEscape(id)+"/supplier-parts?status=active", &list); err != nil {
+		return nil, err
+	}
+	out := make([]store.PartbookSupplierPart, len(list.Items))
+	for i, it := range list.Items {
+		company, err := c.companyName(ctx, it.CompanyID, memo)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = store.PartbookSupplierPart{
+			ID: it.ID, Company: company, SKU: it.SKU, URL: it.URL, PackQuantity: it.PackQuantity, PackUnit: it.PackUnit,
+			ManufacturerPartID: it.ManufacturerPartID, Description: it.Description,
+		}
 	}
 	return out, nil
 }
@@ -253,22 +358,38 @@ func (c *Client) FetchPart(ctx context.Context, id string, memo *Memo) (*Part, e
 // CategoryPath is the ids from the top-level category down to category id.
 // ErrNotFound means the category does not exist. memo may be nil.
 func (c *Client) CategoryPath(ctx context.Context, id string, memo *Memo) ([]string, error) {
+	cat, err := c.category(ctx, id, memo)
+	return cat.path, err
+}
+
+func (c *Client) category(ctx context.Context, id string, memo *Memo) (category, error) {
 	if memo != nil {
-		if p, ok := memo.categories[id]; ok {
-			return p, nil
+		if cat, ok := memo.categories[id]; ok {
+			return cat, nil
 		}
 	}
-	var cat struct {
+	var doc struct {
+		Name        string   `json:"name"`
 		AncestorIDs []string `json:"ancestorIds"`
 	}
-	if err := c.get(ctx, "/categories/"+url.PathEscape(id), &cat); err != nil {
-		return nil, err
+	if err := c.get(ctx, "/categories/"+url.PathEscape(id), &doc); err != nil {
+		return category{}, err
 	}
-	path := append(append([]string{}, cat.AncestorIDs...), id)
+	cat := category{name: doc.Name, path: append(append([]string{}, doc.AncestorIDs...), id)}
 	if memo != nil {
-		memo.categories[id] = path
+		memo.categories[id] = cat
 	}
-	return path, nil
+	return cat, nil
+}
+
+// getList is get for a list endpoint that never answers not_found when the
+// base URL is right, so that ErrNotFound cannot be taken for a missing part.
+func (c *Client) getList(ctx context.Context, path string, dst any) error {
+	err := c.get(ctx, path, dst)
+	if errors.Is(err, ErrNotFound) {
+		return fmt.Errorf("%w: %v", ErrUnavailable, err)
+	}
+	return err
 }
 
 // companyName is "" for a company that no longer exists.
@@ -302,11 +423,7 @@ func (c *Client) ListCategories(ctx context.Context) ([]Category, error) {
 			ParentID *string `json:"parentId"`
 		} `json:"items"`
 	}
-	if err := c.get(ctx, "/categories", &list); err != nil {
-		// The list endpoint never answers not_found for a correct base URL.
-		if errors.Is(err, ErrNotFound) {
-			return nil, fmt.Errorf("%w: %v", ErrUnavailable, err)
-		}
+	if err := c.getList(ctx, "/categories", &list); err != nil {
 		return nil, err
 	}
 	out := make([]Category, len(list.Items))
@@ -331,11 +448,7 @@ func (c *Client) Search(ctx context.Context, q string, limit int) ([]Hit, error)
 		Items []partDoc `json:"items"`
 	}
 	query := url.Values{"q": {q}, "limit": {strconv.Itoa(limit)}}
-	if err := c.get(ctx, "/parts?"+query.Encode(), &page); err != nil {
-		// The list endpoint never answers not_found for a correct base URL.
-		if errors.Is(err, ErrNotFound) {
-			return nil, fmt.Errorf("%w: %v", ErrUnavailable, err)
-		}
+	if err := c.getList(ctx, "/parts?"+query.Encode(), &page); err != nil {
 		return nil, err
 	}
 	if len(page.Items) > limit {
@@ -343,7 +456,7 @@ func (c *Client) Search(ctx context.Context, q string, limit int) ([]Hit, error)
 	}
 	out := make([]Hit, len(page.Items))
 	for i, p := range page.Items {
-		out[i] = Hit(p)
+		out[i] = Hit{ID: p.ID, Name: p.Name, CategoryID: p.CategoryID, Status: p.Status}
 	}
 	return out, nil
 }

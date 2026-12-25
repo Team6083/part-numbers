@@ -23,20 +23,23 @@ type TotalsItem struct {
 	Revision    *int         `bson:"revision" json:"revision"`
 }
 
-// TotalsPurchased is the totals of one partbook or custom part.
+// TotalsPurchased is the totals of one partbook or custom part. Brand and
+// Model are of custom parts, and of partbook parts without Part.
 type TotalsPurchased struct {
-	Kind        string `bson:"kind" json:"kind"`
-	ID          string `bson:"id" json:"id"`
-	Name        string `bson:"name" json:"name"`
-	Brand       string `bson:"brand" json:"brand"`
-	Model       string `bson:"model" json:"model"`
-	Total       int64  `bson:"total" json:"total"`
-	Spares      int64  `bson:"spares" json:"spares"`
-	Required    int64  `bson:"required" json:"required"`
-	SpareSource string `bson:"spareSource" json:"spareSource"`
+	Kind        string  `bson:"kind" json:"kind"`
+	ID          string  `bson:"id" json:"id"`
+	Name        string  `bson:"name" json:"name"`
+	Brand       *string `bson:"brand,omitempty" json:"brand,omitempty"`
+	Model       *string `bson:"model,omitempty" json:"model,omitempty"`
+	Total       int64   `bson:"total" json:"total"`
+	Spares      int64   `bson:"spares" json:"spares"`
+	Required    int64   `bson:"required" json:"required"`
+	SpareSource string  `bson:"spareSource" json:"spareSource"`
 	// Status and CategoryID are set for cached partbook parts only.
 	Status     string `bson:"status,omitempty" json:"status,omitempty"`
 	CategoryID string `bson:"categoryId,omitempty" json:"categoryId,omitempty"`
+	// Part is not stored: a release has it once, in SnapshotPurchased.
+	Part *PartbookDetails `bson:"-" json:"part,omitempty"`
 }
 
 // Totals is the totals of a draft at one version.
@@ -127,19 +130,21 @@ type SnapshotItem struct {
 
 // SnapshotPurchased is a partbook or custom part as released. URL and Note
 // are of custom parts; Status, CategoryID, CategoryPath and FetchedAt of
-// partbook parts.
+// partbook parts. Part is missing in releases made before it existed; Brand
+// and Model are of custom parts, and of partbook parts without Part.
 type SnapshotPurchased struct {
-	Kind         string     `bson:"kind" json:"kind"`
-	ID           string     `bson:"id" json:"id"`
-	Name         string     `bson:"name" json:"name"`
-	Brand        string     `bson:"brand" json:"brand"`
-	Model        string     `bson:"model" json:"model"`
-	URL          string     `bson:"url,omitempty" json:"url,omitempty"`
-	Note         string     `bson:"note,omitempty" json:"note,omitempty"`
-	Status       string     `bson:"status,omitempty" json:"status,omitempty"`
-	CategoryID   string     `bson:"categoryId,omitempty" json:"categoryId,omitempty"`
-	CategoryPath []string   `bson:"categoryPath,omitempty" json:"categoryPath,omitempty"`
-	FetchedAt    *time.Time `bson:"fetchedAt,omitempty" json:"fetchedAt,omitempty"`
+	Kind         string           `bson:"kind" json:"kind"`
+	ID           string           `bson:"id" json:"id"`
+	Name         string           `bson:"name" json:"name"`
+	Part         *PartbookDetails `bson:"part,omitempty" json:"part,omitempty"`
+	Brand        *string          `bson:"brand,omitempty" json:"brand,omitempty"`
+	Model        *string          `bson:"model,omitempty" json:"model,omitempty"`
+	URL          string           `bson:"url,omitempty" json:"url,omitempty"`
+	Note         string           `bson:"note,omitempty" json:"note,omitempty"`
+	Status       string           `bson:"status,omitempty" json:"status,omitempty"`
+	CategoryID   string           `bson:"categoryId,omitempty" json:"categoryId,omitempty"`
+	CategoryPath []string         `bson:"categoryPath,omitempty" json:"categoryPath,omitempty"`
+	FetchedAt    *time.Time       `bson:"fetchedAt,omitempty" json:"fetchedAt,omitempty"`
 }
 
 // BOMShareLink lets anyone holding Token read one release without signing in.

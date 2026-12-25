@@ -33,6 +33,8 @@ info:
       the project is `public` and the server enables public projects.
     * `GET /shared/bom-releases/{token}` never needs or reads a token: the share link
       token in the path is the only credential, when the server enables share links.
+    * Whoever can read a BOM or a release, anonymously or not, gets all of its partbook
+      data (`part`): suppliers, links and the descriptions written in partbook included.
   license:
     name: Apache-2.0
     identifier: Apache-2.0
@@ -1131,8 +1133,8 @@ paths:
         `items` lists every top-level assembly and every item that a line uses, ordered
         by `code`. `purchased` lists every partbook part and custom part that a line
         uses: partbook parts first, then custom parts, each by `name` and `id`. Partbook
-        data (`name`, `brand`, `model`, `status`, `categoryId` and the category path the
-        rules follow) comes from the local cache; this endpoint never calls partbook. The
+        data (`name`, `status`, `categoryId`, `part` and the category path the rules
+        follow) comes from the local cache; this endpoint never calls partbook. The
         `ETag` and `version` are the draft version; refreshing the cache does not change
         them.
       security:
@@ -2523,8 +2525,9 @@ components:
         Display data of the child of a line; which properties are present depends on
         `childKind`. `item`: `partNumber`, `name`, `type`, `status`. `custom`: `name`,
         `brand`, `model`, `linked` (true once linked to partbook). `partbook`: `name`,
-        `brand`, `model`, `status`, `categoryId` as cached from partbook, or nothing when
-        the part is not cached.
+        `status`, `categoryId`, `part` as cached from partbook, or nothing when the part is
+        not cached. A part cached before `part` existed has `brand` and `model` instead
+        until it is read again.
       properties:
         partNumber: {type: string}
         name: {type: string}
@@ -2533,10 +2536,11 @@ components:
           type: string
           description: "An item: `active` or `obsolete`. A partbook part: `active`, `inactive` or `missing` (partbook no longer has it)."
           enum: [active, obsolete, inactive, missing]
-        brand: {type: string}
-        model: {type: string}
+        brand: {type: string, description: "Custom parts, and partbook parts without `part`."}
+        model: {type: string, description: "Custom parts, and partbook parts without `part`."}
         linked: {type: boolean}
         categoryId: {type: string, description: The partbook category of a partbook part.}
+        part: {$ref: "#/components/schemas/PartbookDetails"}
     BomLine:
       type: object
       required: [id, parentItemId, parent, childKind, childId, child, quantity, note, problems, version, createdAt, updatedAt]
@@ -2662,6 +2666,62 @@ components:
         name: {type: string}
         categoryId: {type: string}
         status: {type: string, enum: [active, inactive]}
+    PartbookDetails:
+      type: object
+      description: |
+        Everything shown about a partbook part, as read at `fetchedAt`. Absent when the
+        part was last read before this existed, which is not the same as empty lists.
+      required: [name, description, category, unit, status, parameters, manufacturerParts, supplierParts, fetchedAt]
+      properties:
+        name: {type: string}
+        description: {type: string}
+        category:
+          type: array
+          description: Category names from the top-level category down.
+          items: {type: string}
+          examples: [[Hardware, Bearings]]
+        unit: {type: [string, "null"], description: The unit the part is counted in; null counts pieces.}
+        status: {$ref: "#/components/schemas/PartbookStatus"}
+        parameters:
+          type: array
+          description: The specifications, including those inherited from a template part.
+          items:
+            type: object
+            required: [name, value, unit]
+            properties:
+              name: {type: string}
+              value: {type: string}
+              unit: {type: [string, "null"]}
+        manufacturerParts:
+          type: array
+          description: The active manufacturer parts, ordered by `mpn`. None of them is preferred.
+          items:
+            type: object
+            required: [id, company, mpn, url, description]
+            properties:
+              id: {type: string}
+              company: {type: string}
+              mpn: {type: string}
+              url: {type: [string, "null"]}
+              description: {type: string}
+        supplierParts:
+          type: array
+          description: The active supplier parts, ordered by `sku`, those without one last.
+          items:
+            type: object
+            required: [id, company, sku, url, packQuantity, packUnit, manufacturerPartId, description]
+            properties:
+              id: {type: string}
+              company: {type: string}
+              sku: {type: [string, "null"]}
+              url: {type: [string, "null"]}
+              packQuantity: {type: string, description: "How much one pack holds, a decimal or fraction as entered."}
+              packUnit: {type: [string, "null"], description: Unit of `packQuantity`; null is the `unit` of the part.}
+              manufacturerPartId:
+                type: [string, "null"]
+                description: The manufacturer part sold; it is not in `manufacturerParts` when it is inactive.
+              description: {type: string}
+        fetchedAt: {type: string, format: date-time}
     PartbookCategoryList:
       type: object
       required: [items]
@@ -2703,19 +2763,20 @@ components:
         revision: {type: [integer, "null"]}
     BomTotalsPurchased:
       type: object
-      required: [kind, id, name, brand, model, total, spares, required, spareSource]
+      required: [kind, id, name, total, spares, required, spareSource]
       properties:
         kind: {type: string, enum: [partbook, custom]}
         id: {type: string, description: A partbook part id or a custom part id.}
         name: {type: string, description: Empty for a partbook part that is not cached.}
-        brand: {type: string}
-        model: {type: string}
+        brand: {type: string, description: "Custom parts, and partbook parts without `part`."}
+        model: {type: string, description: "Custom parts, and partbook parts without `part`."}
         total: {type: integer, minimum: 0, maximum: 1000000000000000}
         spares: {type: integer, minimum: 0}
         required: {type: integer, minimum: 0}
         spareSource: {$ref: "#/components/schemas/BomSpareSource"}
         status: {$ref: "#/components/schemas/PartbookStatus"}
         categoryId: {type: string, description: The partbook category; only on cached partbook parts.}
+        part: {$ref: "#/components/schemas/PartbookDetails"}
     BomTotals:
       type: object
       required: [version, items, purchased]
@@ -2943,16 +3004,18 @@ components:
           description: |
             The partbook and custom parts that lines and overrides refer to, ordered by
             `kind` and `id`. `url` and `note` are of custom parts and absent when empty;
-            `status`, `categoryId`, `categoryPath` and `fetchedAt` are of partbook parts.
+            `status`, `categoryId`, `categoryPath`, `fetchedAt` and `part` are of partbook
+            parts. Releases made before `part` existed have `brand` and `model` instead.
           items:
             type: object
-            required: [kind, id, name, brand, model]
+            required: [kind, id, name]
             properties:
               kind: {type: string, enum: [partbook, custom]}
               id: {type: string}
               name: {type: string}
-              brand: {type: string}
-              model: {type: string}
+              brand: {type: string, description: "Custom parts, and partbook parts without `part`."}
+              model: {type: string, description: "Custom parts, and partbook parts without `part`."}
+              part: {$ref: "#/components/schemas/PartbookDetails"}
               url: {type: string}
               note: {type: string}
               status: {type: string}

@@ -89,10 +89,22 @@ func newReleaseView(p *auth.Principal, users knownUsers, rel *store.BOMRelease) 
 	for i, r := range rel.Snapshot.SpareRules {
 		s.SpareRules[i] = snapshotRuleView{SnapshotSpareRule: r, Ratio: bom.Ratio(r.RatioPct)}
 	}
+	parts := map[string]*store.PartbookDetails{}
 	for i := range s.Purchased {
-		if t := s.Purchased[i].FetchedAt; t != nil {
+		sp := &s.Purchased[i]
+		if t := sp.FetchedAt; t != nil {
 			utc := t.UTC()
-			s.Purchased[i].FetchedAt = &utc
+			sp.FetchedAt = &utc
+		}
+		if sp.Part != nil {
+			sp.Part.FetchedAt = sp.Part.FetchedAt.UTC()
+			parts[sp.ID] = sp.Part
+		}
+	}
+	// The totals are stored without the details.
+	for i := range s.Totals.Purchased {
+		if tp := &s.Totals.Purchased[i]; tp.Kind == store.ChildPartbook {
+			tp.Part = parts[tp.ID]
 		}
 	}
 	return releaseView{releaseSummaryView: newReleaseSummaryView(p, users, rel), Snapshot: s}
@@ -319,13 +331,13 @@ func (a *App) snapshot(ctx context.Context, proj *store.Project, d *bomData, ver
 		case k.Kind == store.ChildCustom && customs[k.ID] != nil:
 			c := customs[k.ID]
 			s.Purchased = append(s.Purchased, store.SnapshotPurchased{
-				Kind: k.Kind, ID: k.ID, Name: c.Name, Brand: c.Brand, Model: c.Model, URL: c.URL, Note: c.Note,
+				Kind: k.Kind, ID: k.ID, Name: c.Name, Brand: &c.Brand, Model: &c.Model, URL: c.URL, Note: c.Note,
 			})
 		case k.Kind == store.ChildPartbook && d.cached[k.ID] != nil:
 			c := d.cached[k.ID]
 			fetched := c.FetchedAt
 			s.Purchased = append(s.Purchased, store.SnapshotPurchased{
-				Kind: k.Kind, ID: k.ID, Name: c.Name, Brand: c.Brand, Model: c.Model, Status: c.Status,
+				Kind: k.Kind, ID: k.ID, Name: c.Name, Part: c.CurrentDetails(), Brand: c.Brand, Model: c.Model, Status: c.Status,
 				CategoryID: c.CategoryID, CategoryPath: c.CategoryPath, FetchedAt: &fetched,
 			})
 		}

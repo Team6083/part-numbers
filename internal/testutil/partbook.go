@@ -30,12 +30,26 @@ const (
 type FakePart struct {
 	ID, Name, CategoryID string
 	Status               string // default active
+	Description, Unit    string
+	Parameters           []FakeParameter
+	Suppliers            []FakeSupplierPart
+}
+
+// FakeParameter is an effective parameter value of a FakePart. The fake
+// derives the template id from the name.
+type FakeParameter struct{ Name, Value, Unit string }
+
+// FakeSupplierPart is a supplier part of the fake partbook.
+type FakeSupplierPart struct {
+	ID, CompanyID, SKU, URL, PackQuantity, PackUnit, ManufacturerPartID, Description string
+	Status                                                                           string // default active
 }
 
 // FakeManufacturerPart is a manufacturer part of the fake partbook.
 type FakeManufacturerPart struct {
-	CompanyID, MPN string
-	Status         string // default active
+	CompanyID, MPN       string
+	Status               string // default active
+	ID, URL, Description string
 }
 
 // Partbook is an in-process stand-in for the partbook API. It accepts only
@@ -70,6 +84,8 @@ func NewPartbook(tb testing.TB, issuer *Issuer) *Partbook {
 	mux.HandleFunc("GET /api/v1/parts", p.listParts)
 	mux.HandleFunc("GET /api/v1/parts/{id}", p.getPart)
 	mux.HandleFunc("GET /api/v1/parts/{id}/manufacturer-parts", p.getManufacturerParts)
+	mux.HandleFunc("GET /api/v1/parts/{id}/supplier-parts", p.getSupplierParts)
+	mux.HandleFunc("GET /api/v1/parameter-templates", p.listParameterTemplates)
 	mux.HandleFunc("GET /api/v1/categories", p.listCategories)
 	mux.HandleFunc("GET /api/v1/categories/{id}", p.getCategory)
 	mux.HandleFunc("GET /api/v1/companies/{id}", p.getCompany)
@@ -205,10 +221,25 @@ func (p *Partbook) gate(next http.Handler) http.Handler {
 	})
 }
 
+// orNull is s, or null when s is empty.
+func orNull(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}
+
 func partJSON(part FakePart) map[string]any {
+	params := []any{}
+	for _, v := range part.Parameters {
+		params = append(params, map[string]any{
+			"templateId": "id of " + v.Name, "value": v.Value, "unit": orNull(v.Unit), "source": "own", "required": false,
+		})
+	}
 	return map[string]any{
 		"id": part.ID, "name": part.Name, "categoryId": part.CategoryID, "status": cmp.Or(part.Status, "active"),
-		"version": 1, "description": "", "parameters": []any{},
+		"version": 1, "description": part.Description, "unit": orNull(part.Unit), "parameters": []any{},
+		"effectiveParameters": params,
 	}
 }
 
@@ -266,8 +297,49 @@ func (p *Partbook) getManufacturerParts(w http.ResponseWriter, r *http.Request) 
 	items := []any{}
 	for _, m := range mps {
 		if s := cmp.Or(m.Status, "active"); want == "all" || s == want {
-			items = append(items, map[string]any{"partId": id, "companyId": m.CompanyID, "mpn": m.MPN, "status": s})
+			items = append(items, map[string]any{
+				"id": m.ID, "partId": id, "companyId": m.CompanyID, "mpn": m.MPN, "url": orNull(m.URL),
+				"description": m.Description, "status": s,
+			})
 		}
+	}
+	fakeJSON(w, 200, map[string]any{"items": items})
+}
+
+func (p *Partbook) getSupplierParts(w http.ResponseWriter, r *http.Request) {
+	want := cmp.Or(r.URL.Query().Get("status"), "active")
+	p.mu.Lock()
+	part, ok := p.parts[r.PathValue("id")]
+	p.mu.Unlock()
+	if !ok {
+		fakeError(w, 404, "not_found")
+		return
+	}
+	items := []any{}
+	for _, s := range part.Suppliers {
+		if st := cmp.Or(s.Status, "active"); want == "all" || st == want {
+			items = append(items, map[string]any{
+				"id": s.ID, "partId": part.ID, "companyId": s.CompanyID, "sku": orNull(s.SKU), "url": orNull(s.URL),
+				"packQuantity": cmp.Or(s.PackQuantity, "1"), "packUnit": orNull(s.PackUnit),
+				"manufacturerPartId": orNull(s.ManufacturerPartID), "description": s.Description, "status": st,
+			})
+		}
+	}
+	fakeJSON(w, 200, map[string]any{"items": items})
+}
+
+func (p *Partbook) listParameterTemplates(w http.ResponseWriter, _ *http.Request) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	names := map[string]bool{}
+	for _, part := range p.parts {
+		for _, v := range part.Parameters {
+			names[v.Name] = true
+		}
+	}
+	items := []any{}
+	for _, n := range slices.Sorted(maps.Keys(names)) {
+		items = append(items, map[string]any{"id": "id of " + n, "name": n})
 	}
 	fakeJSON(w, 200, map[string]any{"items": items})
 }

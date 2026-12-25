@@ -275,6 +275,56 @@ const (
 	PartbookMissing  = "missing"
 )
 
+// PartbookDetails is everything shown about a partbook part. The lists are
+// never nil.
+type PartbookDetails struct {
+	Name        string `bson:"name" json:"name"`
+	Description string `bson:"description" json:"description"`
+	// Category is the category names from the top-level one down.
+	Category []string `bson:"category" json:"category"`
+	Unit     *string  `bson:"unit" json:"unit"` // nil counts in pieces
+	Status   string   `bson:"status" json:"status"`
+	// Parameters are the effective values, inherited ones included.
+	Parameters []PartbookParameter `bson:"parameters" json:"parameters"`
+	// ManufacturerParts and SupplierParts are the active ones, in partbook's
+	// order.
+	ManufacturerParts []PartbookManufacturerPart `bson:"manufacturerParts" json:"manufacturerParts"`
+	SupplierParts     []PartbookSupplierPart     `bson:"supplierParts" json:"supplierParts"`
+	FetchedAt         time.Time                  `bson:"fetchedAt" json:"fetchedAt"`
+}
+
+// PartbookParameter is one parameter value of a partbook part.
+type PartbookParameter struct {
+	Name  string  `bson:"name" json:"name"`
+	Value string  `bson:"value" json:"value"`
+	Unit  *string `bson:"unit" json:"unit"`
+}
+
+// PartbookManufacturerPart is a product a partbook part can be. Company is
+// empty when the company no longer exists.
+type PartbookManufacturerPart struct {
+	ID          string  `bson:"id" json:"id"`
+	Company     string  `bson:"company" json:"company"`
+	MPN         string  `bson:"mpn" json:"mpn"`
+	URL         *string `bson:"url" json:"url"`
+	Description string  `bson:"description" json:"description"`
+}
+
+// PartbookSupplierPart is an offer of a supplier for a partbook part. Company
+// is empty when the company no longer exists.
+type PartbookSupplierPart struct {
+	ID           string  `bson:"id" json:"id"`
+	Company      string  `bson:"company" json:"company"`
+	SKU          *string `bson:"sku" json:"sku"`
+	URL          *string `bson:"url" json:"url"`
+	PackQuantity string  `bson:"packQuantity" json:"packQuantity"`
+	PackUnit     *string `bson:"packUnit" json:"packUnit"` // nil follows the unit of the part
+	// ManufacturerPartID may be of an inactive manufacturer part, which is
+	// not in ManufacturerParts.
+	ManufacturerPartID *string `bson:"manufacturerPartId" json:"manufacturerPartId"`
+	Description        string  `bson:"description" json:"description"`
+}
+
 // PartbookPart is the cached data of one partbook part, shared by all
 // projects. It is written only when partbook is read, so it can be shown while
 // partbook is down.
@@ -282,9 +332,12 @@ type PartbookPart struct {
 	ID         string `bson:"_id" json:"id"`
 	PartbookID string `bson:"partbookId" json:"partbookId"`
 	Name       string `bson:"name" json:"name"`
-	Brand      string `bson:"brand" json:"brand"`
-	Model      string `bson:"model" json:"model"`
-	CategoryID string `bson:"categoryId" json:"categoryId"`
+	// Details is nil in a row written before details were read. Such a row
+	// has Brand and Model instead, which are never written any more.
+	Details    *PartbookDetails `bson:"part,omitempty" json:"part,omitempty"`
+	Brand      *string          `bson:"brand,omitempty" json:"brand,omitempty"`
+	Model      *string          `bson:"model,omitempty" json:"model,omitempty"`
+	CategoryID string           `bson:"categoryId" json:"categoryId"`
 	// CategoryPath is the category ids from the top-level one down to
 	// CategoryID; spare rules are looked up along it.
 	CategoryPath []string  `bson:"categoryPath" json:"categoryPath"`
@@ -293,4 +346,15 @@ type PartbookPart struct {
 	Version      int64     `bson:"version" json:"version"`
 	CreatedAt    time.Time `bson:"createdAt" json:"createdAt"`
 	UpdatedAt    time.Time `bson:"updatedAt" json:"updatedAt"`
+}
+
+// CurrentDetails is a copy of Details as the row stands now: a part marked
+// missing keeps its details but not its status. It is nil without Details.
+func (p *PartbookPart) CurrentDetails() *PartbookDetails {
+	if p.Details == nil {
+		return nil
+	}
+	d := *p.Details
+	d.Status, d.FetchedAt = p.Status, p.FetchedAt.UTC()
+	return &d
 }
