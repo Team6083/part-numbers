@@ -248,9 +248,9 @@ func TestArchivedOrgRefusesWritesAndAllowsReads(t *testing.T) {
 	w.status(w.patchItem(tr.p201, m{"revision": 1}), 200)
 	w.status(w.obsolete(tr.p001), 200)
 
+	viewer, padmin, stranger := w.signIn("viewer"), w.signIn("padmin"), w.signIn("stranger")
 	orgBinding := str(w.bind("/orgs/6083", "user", "viewer", "viewer").JSON(t)["id"])
 	projBinding := str(w.bind("/projects/6083/23", "user", "padmin", "admin").JSON(t)["id"])
-	viewer, padmin, stranger := w.signIn("viewer"), w.signIn("padmin"), w.signIn("stranger")
 
 	line, _ := w.mkLine("6083", "23", tr.a200, "item", tr.p401, 1)
 	custom, _ := w.mkCustom("6083", "23", m{"name": "Screw"})
@@ -442,6 +442,7 @@ func TestArchivedOrgRefusesWritesAndAllowsReads(t *testing.T) {
 	w.mkItem("6083", "23", "part", tr.a200, "New")
 	w.mkLine("6083", "23", tr.a200, "item", tr.p201, 1)
 	w.createProject("6083", "25", nil)
+	w.signIn("u")
 	w.bind("/orgs/6083", "user", "u", "viewer")
 	w.status(w.orgCall("PATCH", "6083", "", m{"name": "Back"}), 200)
 }
