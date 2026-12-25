@@ -165,54 +165,48 @@ func (a *App) projectView(ctx context.Context, p *auth.Principal, org *store.Org
 }
 
 type bindingView struct {
-	ID             string      `json:"id"`
-	ScopeType      string      `json:"scopeType"`
-	ScopeKey       string      `json:"scopeKey"`
-	SubjectType    string      `json:"subjectType"`
-	Subject        string      `json:"subject"`
-	SubjectDisplay string      `json:"subjectDisplay"`
-	Role           string      `json:"role"`
-	CreatedBy      store.Actor `json:"createdBy"`
-	CreatedAt      time.Time   `json:"createdAt"`
-	Version        int64       `json:"version"`
+	ID             string `json:"id"`
+	ScopeType      string `json:"scopeType"`
+	ScopeKey       string `json:"scopeKey"`
+	SubjectType    string `json:"subjectType"`
+	Subject        string `json:"subject"`
+	SubjectDisplay string `json:"subjectDisplay"`
+	// SubjectProfile is the profile of a user subject.
+	SubjectProfile store.NameProfile `json:"subjectProfile,omitempty"`
+	Role           string            `json:"role"`
+	CreatedBy      actorView         `json:"createdBy"`
+	CreatedAt      time.Time         `json:"createdAt"`
+	Version        int64             `json:"version"`
 }
 
 // bindingViews builds binding views for one scope. scopeKey is "<org>" or
-// "<org>/<proj>". User names are fetched in one query.
-func (a *App) bindingViews(ctx context.Context, scopeKey string, bs []store.Binding) ([]bindingView, error) {
-	var subs bson.A
+// "<org>/<proj>". Subjects and actors are fetched in one query.
+func (a *App) bindingViews(ctx context.Context, scopeKey string, bs []store.Binding) []bindingView {
+	var ids []string
 	for _, b := range bs {
+		ids = append(ids, b.CreatedBy.ID)
 		if b.SubjectType == store.SubjectUser {
-			subs = append(subs, b.Subject)
+			ids = append(ids, b.Subject)
 		}
 	}
-	names := map[string]string{}
-	if len(subs) > 0 {
-		cur, err := a.Store.Users().Find(ctx, bson.M{"_id": bson.M{"$in": subs}})
-		if err != nil {
-			return nil, err
-		}
-		var us []store.User
-		if err := cur.All(ctx, &us); err != nil {
-			return nil, err
-		}
-		for _, u := range us {
-			names[u.ID] = u.Name
-		}
-	}
+	users := a.usersByID(ctx, ids)
 	out := make([]bindingView, 0, len(bs))
 	for _, b := range bs {
 		disp := b.Subject
+		var profile store.NameProfile
 		if b.SubjectType == store.SubjectUser {
-			if n := names[b.Subject]; n != "" {
-				disp = n
+			u := users[b.Subject]
+			if u.Name != "" {
+				disp = u.Name
 			}
+			profile = u.Profile
 		}
 		out = append(out, bindingView{
 			ID: b.ID, ScopeType: b.ScopeType, ScopeKey: scopeKey, SubjectType: b.SubjectType,
-			Subject: b.Subject, SubjectDisplay: disp, Role: b.Role, CreatedBy: b.CreatedBy,
-			CreatedAt: b.CreatedAt.UTC(), Version: b.Version,
+			Subject: b.Subject, SubjectDisplay: disp, Role: b.Role, CreatedBy: users.actor(b.CreatedBy),
+			SubjectProfile: profile,
+			CreatedAt:      b.CreatedAt.UTC(), Version: b.Version,
 		})
 	}
-	return out, nil
+	return out
 }

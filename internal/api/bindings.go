@@ -84,10 +84,7 @@ func (a *App) listBindings(resolve scopeResolver) handler {
 		if err != nil {
 			return err
 		}
-		views, err := a.bindingViews(r.Context(), sc.Key, bs)
-		if err != nil {
-			return err
-		}
+		views := a.bindingViews(r.Context(), sc.Key, bs)
 		httpx.WriteJSON(w, http.StatusOK, httpx.NewPaged(views, next))
 		return nil
 	}
@@ -175,10 +172,7 @@ func (a *App) createBinding(resolve scopeResolver) handler {
 			return mapDup(err, map[string]*httpx.APIError{"scope_subject_unique": httpx.Conflict("binding_exists",
 				"A binding for this subject already exists; use PATCH to change the role.")})
 		}
-		views, err := a.bindingViews(r.Context(), sc.Key, []store.Binding{b})
-		if err != nil {
-			return err
-		}
+		views := a.bindingViews(r.Context(), sc.Key, []store.Binding{b})
 		a.Audit.Log(r.Context(), audit.Entry{
 			Actor: sc.Principal.Sub, Action: "binding_create", ObjectType: "binding", ObjectID: b.ID,
 			Changes: []audit.Change{
@@ -250,10 +244,7 @@ func (a *App) updateBinding(resolve scopeResolver) handler {
 			})
 			b.Role, b.Version = *in.Role, b.Version+1
 		}
-		views, err := a.bindingViews(r.Context(), sc.Key, []store.Binding{*b})
-		if err != nil {
-			return err
-		}
+		views := a.bindingViews(r.Context(), sc.Key, []store.Binding{*b})
 		writeVersioned(w, http.StatusOK, b.Version, views[0])
 		return nil
 	}

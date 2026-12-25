@@ -95,7 +95,7 @@ func (a *App) linkCustomPart(w http.ResponseWriter, r *http.Request) error {
 		Changes: []audit.Change{{Field: "linkedPartbookId", From: nil, To: in.PartbookID}},
 	})
 	writeVersioned(w, http.StatusOK, out.Version, customPartLinkView{
-		customPartView: newCustomPartView(acc.Principal, &out), AffectedLines: affected,
+		customPartView: newCustomPartView(acc.Principal, a.actorUsers(r.Context(), acc.Principal, out.CreatedBy), &out), AffectedLines: affected,
 	})
 	return nil
 }

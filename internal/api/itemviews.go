@@ -31,7 +31,7 @@ type itemView struct {
 	Description string         `json:"description"`
 	Status      string         `json:"status"`
 	FolderPath  string         `json:"folderPath"`
-	CreatedBy   *store.Actor   `json:"createdBy,omitempty"`
+	CreatedBy   *actorView     `json:"createdBy,omitempty"`
 	CreatedAt   time.Time      `json:"createdAt"`
 	UpdatedAt   time.Time      `json:"updatedAt"`
 	Version     int64          `json:"version"`
@@ -52,7 +52,9 @@ type itemBuilder struct {
 	projKey   string // "<org>/<proj>"
 	prefix    string
 	schName   string
-	anonymous bool
+	principal *auth.Principal
+	// users are the creators of the items; see App.itemCreators.
+	users knownUsers
 	// materials maps material ids to names; see App.itemMaterialNames.
 	materials map[string]string
 }
@@ -63,7 +65,7 @@ func (a *App) newItemBuilder(p *auth.Principal, org *store.Org, proj *store.Proj
 		return nil, fmt.Errorf("project %s uses unregistered scheme %q", proj.ID, proj.Scheme)
 	}
 	return &itemBuilder{sch: sch, projKey: org.Key + "/" + proj.Key, prefix: proj.Prefix,
-		schName: proj.Scheme, anonymous: p.IsAnonymous()}, nil
+		schName: proj.Scheme, principal: p}, nil
 }
 
 func (b *itemBuilder) view(it *store.Item, folder string) itemView {
@@ -83,11 +85,17 @@ func (b *itemBuilder) view(it *store.Item, folder string) itemView {
 			v.Material = &materialRef{ID: *it.MaterialID, Name: name}
 		}
 	}
-	if !b.anonymous {
-		cb := it.CreatedBy
-		v.CreatedBy = &cb
-	}
+	v.CreatedBy = b.users.actorFor(b.principal, it.CreatedBy)
 	return v
+}
+
+// itemCreators reads the creators of items with a single query.
+func (a *App) itemCreators(ctx context.Context, p *auth.Principal, items ...store.Item) knownUsers {
+	actors := make([]store.Actor, len(items))
+	for i := range items {
+		actors[i] = items[i].CreatedBy
+	}
+	return a.actorUsers(ctx, p, actors...)
 }
 
 func node(it *store.Item) numbering.Node {
@@ -131,6 +139,7 @@ func (a *App) singleView(ctx context.Context, p *auth.Principal, org *store.Org,
 	if b.materials, err = a.itemMaterialNames(ctx, *it); err != nil {
 		return itemView{}, err
 	}
+	b.users = a.itemCreators(ctx, p, *it)
 	folder, err := a.folderPath(ctx, proj, it)
 	if err != nil {
 		return itemView{}, err

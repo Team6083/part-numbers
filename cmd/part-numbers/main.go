@@ -61,13 +61,17 @@ func run() error {
 	if err := st.EnsureIndexes(startCtx); err != nil {
 		return err
 	}
+	users := auth.NewUsers(st)
+	if err := users.RepairSearchNames(startCtx); err != nil {
+		return fmt.Errorf("repair user search names: %w", err)
+	}
 
 	m := metrics.New()
 	handler := api.NewRouter(api.Deps{
 		Store: st, Logger: logger, Audit: audit.New(logger), Config: cfg, Metrics: m,
 		Authenticator: &auth.Authenticator{
 			Verifier: auth.NewVerifier(cfg, auth.VerifierOptions{Logger: logger}),
-			Users:    auth.NewUsers(st),
+			Users:    users,
 			Logger:   logger,
 		},
 		Authorizer: authz.NewLocal(st, cfg.PublicProjectsEnabled),

@@ -30,6 +30,17 @@ Add these to the dedicated scope of `part-numbers-web`.
    also covers `/6083/mech` but not `/60831`. If the claim holds names without a
    leading `/`, the service only does exact matches and logs a warning.
 
+3. **User Attribute mappers** for `name_preference` and `name_order_preference`:
+   user attribute and token claim name as given, claim JSON type String, add to
+   access token on. Without them people's name display preferences are unknown to
+   clients of this API.
+
+The other name claims (`name`, `given_name`, `family_name`, `middle_name`,
+`nickname`) come from the default `profile` client scope. All of them must be in
+the access token: the service does not call the userinfo endpoint. It stores them
+and returns them as the `profile` of a user; a claim that is missing, not a string
+or longer than 200 characters is left out.
+
 Roles are read from the access token: realm roles from `realm_access.roles` and
 client roles from `resource_access.<client>.roles`. The default `roles` client
 scope provides both.

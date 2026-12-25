@@ -68,7 +68,9 @@ func (s *Store) EnsureIndexes(ctx context.Context) error {
 			{Keys: bson.D{{Key: "tokenHash", Value: 1}}, Options: options.Index().SetUnique(true).SetName("tokenHash_unique")},
 			{Keys: bson.D{{Key: "releaseId", Value: 1}}, Options: options.Index().SetUnique(true).SetName("releaseId_unique")},
 		}},
-		// users use _id = sub, which MongoDB indexes already.
+		{s.Users(), []mongo.IndexModel{
+			{Keys: bson.D{{Key: "searchNames", Value: 1}}, Options: options.Index().SetName("searchNames")},
+		}},
 	}
 	for _, sp := range specs {
 		if _, err := sp.coll.Indexes().CreateMany(ctx, sp.models); err != nil {

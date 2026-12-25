@@ -53,7 +53,7 @@ type releaseSummaryView struct {
 	Note         string                 `json:"note"`
 	DraftVersion int64                  `json:"draftVersion"`
 	Warnings     []store.ReleaseWarning `json:"warnings"`
-	ReleasedBy   *store.Actor           `json:"releasedBy,omitempty"`
+	ReleasedBy   *actorView             `json:"releasedBy,omitempty"`
 	ReleasedAt   time.Time              `json:"releasedAt"`
 	Version      int64                  `json:"version"`
 }
@@ -75,19 +75,16 @@ type snapshotRuleView struct {
 	Ratio bom.Ratio `json:"ratio"`
 }
 
-func newReleaseSummaryView(p *auth.Principal, rel *store.BOMRelease) releaseSummaryView {
+func newReleaseSummaryView(p *auth.Principal, users knownUsers, rel *store.BOMRelease) releaseSummaryView {
 	v := releaseSummaryView{
 		ID: rel.ID, ReleaseNo: rel.ReleaseNo, Label: rel.Label, Note: rel.Note, DraftVersion: rel.DraftVersion,
 		Warnings: rel.Warnings, ReleasedAt: rel.ReleasedAt.UTC(), Version: rel.Version,
 	}
-	if !p.IsAnonymous() {
-		by := rel.ReleasedBy
-		v.ReleasedBy = &by
-	}
+	v.ReleasedBy = users.actorFor(p, rel.ReleasedBy)
 	return v
 }
 
-func newReleaseView(p *auth.Principal, rel *store.BOMRelease) releaseView {
+func newReleaseView(p *auth.Principal, users knownUsers, rel *store.BOMRelease) releaseView {
 	s := snapshotView{ReleaseSnapshot: rel.Snapshot, SpareRules: make([]snapshotRuleView, len(rel.Snapshot.SpareRules))}
 	for i, r := range rel.Snapshot.SpareRules {
 		s.SpareRules[i] = snapshotRuleView{SnapshotSpareRule: r, Ratio: bom.Ratio(r.RatioPct)}
@@ -98,7 +95,7 @@ func newReleaseView(p *auth.Principal, rel *store.BOMRelease) releaseView {
 			s.Purchased[i].FetchedAt = &utc
 		}
 	}
-	return releaseView{releaseSummaryView: newReleaseSummaryView(p, rel), Snapshot: s}
+	return releaseView{releaseSummaryView: newReleaseSummaryView(p, users, rel), Snapshot: s}
 }
 
 type releaseCreate struct {
@@ -173,7 +170,7 @@ func (a *App) createRelease(w http.ResponseWriter, r *http.Request) error {
 	})
 	w.Header().Set("Location", bomLocation(acc, "/releases/"+strconv.Itoa(rel.ReleaseNo)))
 	// This ETag is the release's; the request's If-Match was the draft's.
-	writeVersioned(w, http.StatusCreated, rel.Version, newReleaseView(acc.Principal, &rel))
+	writeVersioned(w, http.StatusCreated, rel.Version, newReleaseView(acc.Principal, a.actorUsers(ctx, acc.Principal, rel.ReleasedBy), &rel))
 	return nil
 }
 
@@ -405,9 +402,14 @@ func (a *App) listReleases(w http.ResponseWriter, r *http.Request) error {
 		c.Before = list[len(list)-1].ReleaseNo
 		next = httpx.EncodeCursor(c)
 	}
+	actors := make([]store.Actor, len(list))
+	for i := range list {
+		actors[i] = list[i].ReleasedBy
+	}
+	users := a.actorUsers(r.Context(), acc.Principal, actors...)
 	out := make([]releaseSummaryView, len(list))
 	for i := range list {
-		out[i] = newReleaseSummaryView(acc.Principal, &list[i])
+		out[i] = newReleaseSummaryView(acc.Principal, users, &list[i])
 	}
 	httpx.WriteJSON(w, http.StatusOK, httpx.NewPaged(out, next))
 	return nil
@@ -422,7 +424,7 @@ func (a *App) getRelease(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	writeVersioned(w, http.StatusOK, rel.Version, newReleaseView(acc.Principal, rel))
+	writeVersioned(w, http.StatusOK, rel.Version, newReleaseView(acc.Principal, a.actorUsers(r.Context(), acc.Principal, rel.ReleasedBy), rel))
 	return nil
 }
 
@@ -488,6 +490,6 @@ func (a *App) updateRelease(w http.ResponseWriter, r *http.Request) error {
 			Changes: []audit.Change{{Field: "label", From: old, To: rel.Label}},
 		})
 	}
-	writeVersioned(w, http.StatusOK, rel.Version, newReleaseSummaryView(acc.Principal, rel))
+	writeVersioned(w, http.StatusOK, rel.Version, newReleaseSummaryView(acc.Principal, a.actorUsers(r.Context(), acc.Principal, rel.ReleasedBy), rel))
 	return nil
 }

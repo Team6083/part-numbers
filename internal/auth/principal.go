@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/team6083/part-numbers/internal/config"
+	"github.com/team6083/part-numbers/internal/store"
 )
 
 // Principal is an authenticated caller. Anonymous callers are represented by a
@@ -17,6 +18,8 @@ type Principal struct {
 	Sub   string
 	Name  string // token "name", else "preferred_username"
 	Email string
+	// Profile holds the token's name claims, nil if it has none.
+	Profile store.NameProfile
 	// Groups is the OIDC_GROUPS_CLAIM value, as sent.
 	Groups []string
 	// RealmRoles are realm_access.roles.

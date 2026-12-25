@@ -82,6 +82,7 @@ func (a *App) listItems(w http.ResponseWriter, r *http.Request) error {
 	if b.materials, err = a.itemMaterialNames(r.Context(), items...); err != nil {
 		return err
 	}
+	b.users = a.itemCreators(r.Context(), acc.Principal, items...)
 	nodes := make([]numbering.Node, len(items))
 	for i := range items {
 		nodes[i] = node(&items[i])

@@ -81,6 +81,16 @@ Tests are in `internal/api/orgs_archive_test.go`.
 | An editor obsoleting gets 403 `forbidden`; a user outside `ALLOWED_ROLES` gets 403 `missing_role` | `TestItemPermissions` (`partnumbers_test.go`), `TestProjectVisibilityAndRoles` (`projects_test.go`) |
 | With `PUBLIC_PROJECTS_ENABLED=false`, anonymous reads of `public` return 401 and setting `public` returns 400; when enabled, anonymous reads work and omit `createdBy` | `TestPublicProjectsFlagOff`, `TestPublicProjectsFlagOn` (`projects_test.go`), `TestItemPublicAnonymousRead` (`partnumbers_test.go`) |
 
+## User names
+
+| Acceptance item | Tests (file) |
+| --- | --- |
+| The name claims of the token are stored as the user's `profile`; a claim that is gone is removed, and a change of only one claim is stored despite the cache; claims that are not strings or are longer than 200 characters are dropped without failing the request | `TestNameProfileFromToken` (`internal/auth/profile_test.go`) |
+| Actors carry the current `profile` next to the name stored with the record, user bindings carry `subjectProfile`; both are omitted when unknown, and anonymous reads and shared releases contain neither actors nor profiles | `TestActorProfiles` (`internal/api/profiles_test.go`) |
+| A failed read of `users` does not fail a binding write; the stored name is returned and the write is audited | `TestBindingWritesSurviveProfileReadFailure` (`profiles_test.go`) |
+| A list response reads `users` once | `TestListsReadUsersOnce` (`profiles_test.go`) |
+| `GET /users` finds a person by email, name, nickname, given name, family name, or family name directly followed by given name; a start repairs search names that are missing or that an older version left outdated | `TestSearchUsersByAnyName` (`profiles_test.go`), `TestRepairSearchNames`, `TestRepairSearchNamesAfterRollback` (`internal/auth/profile_test.go`) |
+
 ## BOM
 
 | Acceptance item | Tests (file) |

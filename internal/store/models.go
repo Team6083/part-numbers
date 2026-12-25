@@ -164,11 +164,20 @@ type Binding struct {
 // User is a profile cached from tokens so admins can search and bind people.
 // The _id is the token's sub.
 type User struct {
-	ID          string    `bson:"_id" json:"id"`
-	Email       string    `bson:"email" json:"email"`
-	Name        string    `bson:"name" json:"name"`
+	ID    string `bson:"_id" json:"id"`
+	Email string `bson:"email" json:"email"`
+	Name  string `bson:"name" json:"name"`
+	// Profile is null when the token had no name claims.
+	Profile NameProfile `bson:"profile" json:"profile,omitempty"`
+	// SearchNames are the lowercase strings a user search matches; they are
+	// derived from the other fields and never returned.
+	SearchNames []string  `bson:"searchNames" json:"-"`
 	FirstSeenAt time.Time `bson:"firstSeenAt" json:"firstSeenAt"`
 }
+
+// NameProfile holds the name claims of a token under their claim names, for
+// clients that build a display name from them.
+type NameProfile map[string]string
 
 // BOM line child kinds.
 const (
