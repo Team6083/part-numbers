@@ -25,7 +25,7 @@ func TestLoadDefaults(t *testing.T) {
 	}
 	if c.ListenAddr != ":8080" || c.MetricsListenAddr != ":9090" || c.LogLevel != slog.LevelInfo ||
 		c.ShutdownTimeout != 30*time.Second || c.OIDCClockSkew != 60*time.Second ||
-		c.OIDCGroupsClaim != "groups" || c.AllowedRoles != nil || c.PublicProjectsEnabled ||
+		c.OIDCGroupsClaim != "groups" || c.AllowedRoles != nil || c.PublicProjectsEnabled || c.ShareLinksEnabled ||
 		c.PlatformMode != "standalone" || len(c.CORSAllowedOrigins) != 0 || !c.MetricsEnabled() {
 		t.Fatalf("unexpected defaults: %+v", c)
 	}
@@ -44,6 +44,7 @@ func TestLoadOverrides(t *testing.T) {
 	m["OIDC_CLOCK_SKEW"] = "1m30s"
 	m["LOG_LEVEL"] = "debug"
 	m["PUBLIC_PROJECTS_ENABLED"] = "TRUE"
+	m["SHARE_LINKS_ENABLED"] = "1"
 	m["METRICS_LISTEN_ADDR"] = "off"
 	m["ALLOWED_ROLES"] = " a , ,b:c "
 	m["CORS_ALLOWED_ORIGINS"] = "https://a.example.com, http://localhost:5173"
@@ -53,7 +54,7 @@ func TestLoadOverrides(t *testing.T) {
 		t.Fatal(err)
 	}
 	if c.ShutdownTimeout != 48*time.Hour || c.OIDCClockSkew != 90*time.Second || c.LogLevel != slog.LevelDebug ||
-		!c.PublicProjectsEnabled || c.MetricsEnabled() {
+		!c.PublicProjectsEnabled || !c.ShareLinksEnabled || c.MetricsEnabled() {
 		t.Fatalf("%+v", c)
 	}
 	if c.AllowedRoles == nil || len(c.AllowedRoles.Realm) != 1 || len(c.AllowedRoles.Client) != 1 {
@@ -80,6 +81,7 @@ func TestAllErrorsCollected(t *testing.T) {
 		"SHUTDOWN_TIMEOUT":        "soon",
 		"OIDC_CLOCK_SKEW":         "-1s",
 		"PUBLIC_PROJECTS_ENABLED": "maybe",
+		"SHARE_LINKS_ENABLED":     "sometimes",
 		"PLATFORM_MODE":           "integrated",
 		"CORS_ALLOWED_ORIGINS":    "https://*.example.com,https://ok.example.com/path",
 		"ALLOWED_ROLES":           "x:",
@@ -93,7 +95,7 @@ func TestAllErrorsCollected(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 	for _, want := range []string{"MONGO_URI is required", "OIDC_AUDIENCE is required", "ADMIN_ROLES is required",
-		"LOG_LEVEL", "SHUTDOWN_TIMEOUT", "OIDC_CLOCK_SKEW", "PUBLIC_PROJECTS_ENABLED", "PLATFORM_MODE",
+		"LOG_LEVEL", "SHUTDOWN_TIMEOUT", "OIDC_CLOCK_SKEW", "PUBLIC_PROJECTS_ENABLED", "SHARE_LINKS_ENABLED", "PLATFORM_MODE",
 		"wildcards", "not an origin", "ALLOWED_ROLES", "OIDC_ISSUER", "PARTBOOK_BASE_URL", "OIDC_SERVICE_CLIENT_ID",
 		"OIDC_SERVICE_CLIENT_SECRET", "PARTBOOK_TIMEOUT"} {
 		found := false
@@ -145,6 +147,9 @@ func TestMaskedAttrs(t *testing.T) {
 	out := sb.String()
 	if strings.Contains(out, "s3cret") || !strings.Contains(out, "u:xxxxx@h1") {
 		t.Fatalf("password not masked:\n%s", out)
+	}
+	if !strings.Contains(out, "SHARE_LINKS_ENABLED=false") {
+		t.Fatalf("SHARE_LINKS_ENABLED not logged:\n%s", out)
 	}
 	if got := MaskURI("mongodb://host/db"); got != "mongodb://host/db" {
 		t.Fatalf("mask changed a URI without credentials: %s", got)

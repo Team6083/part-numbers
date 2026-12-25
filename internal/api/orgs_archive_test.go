@@ -237,7 +237,7 @@ var writesAllowedWhenArchived = []string{
 }
 
 func TestArchivedOrgRefusesWritesAndAllowsReads(t *testing.T) {
-	w := newWorld(t, map[string]string{"PUBLIC_PROJECTS_ENABLED": "true"})
+	w := newWorld(t, map[string]string{"PUBLIC_PROJECTS_ENABLED": "true", "SHARE_LINKS_ENABLED": "true"})
 	w.createOrg("6083")
 	w.createProject("6083", "23", m{"visibility": "public"})
 	w.createProject("6083", "24", nil) // private
@@ -258,6 +258,7 @@ func TestArchivedOrgRefusesWritesAndAllowsReads(t *testing.T) {
 	rule, _ := w.mkRule("6083", "23", ruleBody("material", str(w.mkMaterial("PLA", nil)["id"]), 0.5, 0, 1))
 	_, draftTag := w.draft("6083", "23")
 	w.status(w.do("POST", bomPath("6083", "23")+"/releases", w.admin, m{}, apitest.IfMatch(draftTag)), 201)
+	w.status(w.do("POST", bomPath("6083", "23")+"/releases/1/share-link", w.admin, nil), 201)
 
 	const proj = "/projects/6083/23"
 	bomp := bomPath("6083", "23")
@@ -293,6 +294,11 @@ func TestArchivedOrgRefusesWritesAndAllowsReads(t *testing.T) {
 		"PATCH /projects/{org}/{proj}/bom/spare-rules/{ruleId}":  {bomp + "/spare-rules/" + str(rule["id"]), m{"add": 1}},
 		"DELETE /projects/{org}/{proj}/bom/spare-rules/{ruleId}": {bomp + "/spare-rules/" + str(rule["id"]), nil},
 		"POST /projects/{org}/{proj}/bom/releases":               {bomp + "/releases", m{}},
+		"PATCH /projects/{org}/{proj}/bom/releases/{releaseNo}":  {bomp + "/releases/1", m{"label": "x"}},
+		"POST /projects/{org}/{proj}/bom/releases/{releaseNo}/share-link": {
+			bomp + "/releases/1/share-link", nil},
+		"DELETE /projects/{org}/{proj}/bom/releases/{releaseNo}/share-link": {
+			bomp + "/releases/1/share-link", nil},
 	}
 
 	// The spec decides what must be in the table and what is read.

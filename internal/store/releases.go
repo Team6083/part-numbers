@@ -141,3 +141,16 @@ type SnapshotPurchased struct {
 	CategoryPath []string   `bson:"categoryPath,omitempty" json:"categoryPath,omitempty"`
 	FetchedAt    *time.Time `bson:"fetchedAt,omitempty" json:"fetchedAt,omitempty"`
 }
+
+// BOMShareLink lets anyone holding Token read one release without signing in.
+// A release has at most one. The token is kept as is so that it can be shown
+// again to those who manage the link; it only guards data in the same
+// database. It must never be logged.
+type BOMShareLink struct {
+	ID        string    `bson:"_id"`
+	Token     string    `bson:"token"`
+	ProjectID string    `bson:"projectId"`
+	ReleaseID string    `bson:"releaseId"`
+	CreatedBy Actor     `bson:"createdBy"`
+	CreatedAt time.Time `bson:"createdAt"`
+}

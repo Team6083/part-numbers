@@ -59,6 +59,18 @@ Run: `go test -race -count=1 ./...` (needs Docker; MongoDB is started with testc
 | After a change, `partNumber` uses the new prefix; the old number finds the same item with `matchedAlias` true | `TestPartNumberAfterPrefixChange` (`partnumbers_test.go`) |
 | Creating a project with `prefix` returns 400 | `TestCreateProject` (`projects_test.go`) |
 
+## Organization prefix and archiving
+
+Tests are in `internal/api/orgs_archive_test.go`.
+
+| Acceptance item | Tests |
+| --- | --- |
+| Project key `26a` gives the prefix `6083-26A` and the first part `6083-26A-P-0001`; looking up `6083-26a-P-0001` finds it | `TestProjectKeyIsUppercasedInDefaultPrefix` |
+| The org prefix is set apart from the key, defaults to the key in uppercase and is validated; orgs stored without one use the default | `TestOrgPrefixCreateAndValidation`, `TestOrgWithoutStoredPrefix`; pure function: `TestOrgPrefix` (`internal/numbering/numbering_test.go`) |
+| Changing the org prefix affects only projects created later and is audited (`org_prefix_change`); a default prefix that is already used returns 409 `prefix_taken` | `TestOrgPrefixChange`, `TestOrgsSharingAPrefixCannotShareAProjectKey` |
+| Only a server admin archives and unarchives, with `If-Match`; repeating a call changes nothing; both are audited | `TestOrgArchiveLifecycle` |
+| Every write in an archived org returns 409 `org_archived`, for server admins too, while reads and lookups work; unarchiving restores writing | `TestArchivedOrgRefusesWritesAndAllowsReads` |
+
 ## Permissions
 
 | Acceptance item | Tests (file) |
@@ -150,6 +162,17 @@ Tests are in `internal/api/bomreleases_test.go`.
 | Of two concurrent renames with the same `ETag` exactly one succeeds | `TestBOMConcurrentReleaseRenames` |
 | Renaming needs `bom:release` (editor 403, unknown release 404) and writes the audit log line `bom_release_rename` only when the label changes | `TestBOMReleaseRename` |
 | A viewer lists and reads releases but cannot release, nor can an editor (403); an admin releases; a `private` project is 404 to non-members; anonymous reads of a `public` project omit `releasedBy` | `TestBOMReleasePermissions` |
+
+Share links (tests in `internal/api/bomshare_test.go`):
+
+| Acceptance item | Tests |
+| --- | --- |
+| Only `bom:release` creates, reads and revokes the link of a release (viewer and editor 403, non-member 404, anonymous 401); a release has one link (409 `share_link_exists`), also under concurrent creates; an unknown `releaseNo` is 404 | `TestShareLinkManagement`, `TestShareLinkConcurrentCreate` |
+| Anyone holding the token reads that release, of a `private` project too, without `releasedBy`; `Authorization` is ignored; no other release and not the draft can be reached; responses carry `Cache-Control: no-store`, `X-Robots-Tag: noindex` and `Referrer-Policy: no-referrer` | `TestShareLinkPublicRead` |
+| Unknown, malformed and revoked tokens give the same 404; a link created after a revoke has a new token | `TestShareLinkPublicRead`, `TestShareLinkManagement` |
+| With `SHARE_LINKS_ENABLED=false` creating returns 400 and links return 404, while reading and revoking them still works; links work again when it is turned on | `TestShareLinksDisabled` |
+| In an archived organization creating and revoking return 409 `org_archived` and the link still reads | `TestShareLinkArchivedOrg` |
+| Creating and revoking write the audit log lines `bom_share_link_create` and `bom_share_link_delete`; the token appears in no log line | `TestShareLinkManagement` |
 
 ## Numbering schemes
 
