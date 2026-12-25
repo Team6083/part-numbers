@@ -32,8 +32,13 @@ func newPartbookWorld(t *testing.T, env map[string]string) (*world, xxyyTree) {
 	pb.AddCategory(catBearing)
 	pb.AddCategory(catFlange, catBearing)
 	pb.AddCompany(companyNSK, "NSK")
-	pb.PutPart(testutil.FakePart{ID: pbA, Name: "Flange bearing", CategoryID: catFlange},
-		testutil.FakeManufacturerPart{CompanyID: companyNSK, MPN: "F-608"})
+	pb.PutPart(testutil.FakePart{
+		ID: pbA, Name: "Flange bearing", CategoryID: catFlange,
+		Parameters: []testutil.FakeParameter{{Name: "Bore", Value: "8", Unit: "mm"}},
+		Suppliers:  []testutil.FakeSupplierPart{{ID: "s1", CompanyID: companyNSK, SKU: "SKU-608", ManufacturerPartID: "m1"}},
+	},
+		testutil.FakeManufacturerPart{ID: "m1", CompanyID: companyNSK, MPN: "F-608"},
+		testutil.FakeManufacturerPart{ID: "m2", CompanyID: companyNSK, MPN: "F-609"})
 	pb.PutPart(testutil.FakePart{ID: pbB, Name: "Plain bearing", CategoryID: catBearing})
 	return w, w.buildTree("6083", "23")
 }
@@ -77,6 +82,22 @@ func (w *world) cacheRow(id string) store.PartbookPart {
 	return p
 }
 
+// wantDetails checks the part object of pbA on something that shows it, and
+// that brand and model are gone.
+func wantDetails(t *testing.T, v m, status string) {
+	t.Helper()
+	part, ok := v["part"].(m)
+	if !ok || v["brand"] != nil || v["model"] != nil {
+		t.Fatalf("%v", v)
+	}
+	mps, sps, params := part["manufacturerParts"].([]any), part["supplierParts"].([]any), part["parameters"].([]any)
+	if part["name"] != "Flange bearing" || part["status"] != status || part["fetchedAt"] == nil || len(mps) != 2 ||
+		mps[0].(m)["mpn"] != "F-608" || mps[1].(m)["company"] != "NSK" || len(sps) != 1 || sps[0].(m)["sku"] != "SKU-608" ||
+		str(params) != str([]any{m{"name": "Bore", "value": "8", "unit": "mm"}}) || str(part["category"]) != str([]any{catBearing, catFlange}) {
+		t.Fatalf("%v", part)
+	}
+}
+
 func fieldError(t *testing.T, r *apitest.Resp, field, code string) {
 	t.Helper()
 	if r.Status != 400 || r.FieldErrors()[field] != code {
@@ -88,9 +109,10 @@ func TestBOMPartbookLines(t *testing.T) {
 	w, tr := newPartbookWorld(t, nil)
 
 	line, _ := w.mkLine("6083", "23", tr.a200, "partbook", pbA, 2)
-	want := m{"name": "Flange bearing", "brand": "NSK", "model": "F-608", "status": "active", "categoryId": catFlange}
-	if str(line["child"]) != str(want) {
-		t.Fatalf("child %v", line["child"])
+	child := line["child"].(m)
+	wantDetails(t, child, "active")
+	if child["name"] != "Flange bearing" || child["status"] != "active" || child["categoryId"] != catFlange {
+		t.Fatalf("child %v", child)
 	}
 	row := w.cacheRow(pbA)
 	if str(row.CategoryPath) != str([]string{catBearing, catFlange}) || row.Version != 1 || row.FetchedAt.IsZero() {
@@ -110,14 +132,13 @@ func TestBOMPartbookLines(t *testing.T) {
 
 	// Reads never call partbook.
 	w.env.Partbook.Fail(500)
-	if got := w.lines("6083", "23"); str(got[0]["child"]) != str(want) {
-		t.Fatalf("%v", got[0])
-	}
+	wantDetails(t, w.lines("6083", "23")[0]["child"].(m), "active")
 	_, purchased, _ := w.totals("6083", "23")
 	p := purchased[0]
-	if p["name"] != "Flange bearing" || p["brand"] != "NSK" || p["model"] != "F-608" || p["status"] != "active" || p["categoryId"] != catFlange {
+	if p["name"] != "Flange bearing" || p["status"] != "active" || p["categoryId"] != catFlange {
 		t.Fatalf("%v", p)
 	}
+	wantDetails(t, p, "active")
 	// Two adds; the refused duplicate never got that far.
 	if w.env.Partbook.Calls("/parts/"+pbA) != 2 {
 		t.Fatal("a read called partbook")
@@ -256,6 +277,61 @@ func TestBOMPartbookNotConfigured(t *testing.T) {
 	w.code(w.search(w.admin, "?q=x"), 503, "upstream_unavailable")
 }
 
+// A row cached before the details existed shows its brand and model until the
+// part is read again.
+func TestBOMPartbookOldCacheRow(t *testing.T) {
+	w, tr := newPartbookWorld(t, nil)
+	w.mkLine("6083", "23", tr.top, "partbook", pbA, 1)
+	if _, err := w.env.Store.PartbookCache().UpdateOne(t.Context(), bson.M{"partbookId": pbA},
+		bson.M{"$unset": bson.M{"part": ""}, "$set": bson.M{"brand": "NSK", "model": "F-608"}}); err != nil {
+		t.Fatal(err)
+	}
+	old := func(v m) {
+		t.Helper()
+		if _, ok := v["part"]; ok || v["brand"] != "NSK" || v["model"] != "F-608" {
+			t.Fatalf("%v", v)
+		}
+	}
+	old(w.lines("6083", "23")[0]["child"].(m))
+	_, purchased, _ := w.totals("6083", "23")
+	old(purchased[0])
+
+	// Gone in partbook: nothing newer can be read, so it is released as is.
+	part, mps := testutil.FakePart{ID: pbA, Name: "Flange bearing", CategoryID: catFlange}, testutil.FakeManufacturerPart{CompanyID: companyNSK, MPN: "F-608"}
+	w.env.Partbook.DeletePart(pbA)
+	snap := w.status(w.releaseNow(), 201).JSON(t)["snapshot"].(m)
+	old(snap["purchased"].([]any)[0].(m))
+	old(snap["totals"].(m)["purchased"].([]any)[0].(m))
+
+	w.env.Partbook.PutPart(part, mps)
+	w.status(w.refresh(w.admin), 200)
+	if v := w.lines("6083", "23")[0]["child"].(m); v["part"] == nil || v["brand"] != nil || v["model"] != nil {
+		t.Fatalf("%v", v)
+	}
+	// The release keeps what it was made with.
+	snap = w.status(w.do("GET", releasesPath("6083", "23")+"/1", w.admin, nil), 200).JSON(t)["snapshot"].(m)
+	old(snap["purchased"].([]any)[0].(m))
+}
+
+// A row that has both was last written by an older version, which leaves part
+// alone: part is outdated and must not be shown.
+func TestBOMPartbookRowFromOlderVersion(t *testing.T) {
+	w, tr := newPartbookWorld(t, nil)
+	w.mkLine("6083", "23", tr.top, "partbook", pbA, 1)
+	if _, err := w.env.Store.PartbookCache().UpdateOne(t.Context(), bson.M{"partbookId": pbA},
+		bson.M{"$set": bson.M{"name": "Renamed", "brand": "SKF", "model": "NEW"}}); err != nil {
+		t.Fatal(err)
+	}
+	_, purchased, _ := w.totals("6083", "23")
+	for _, v := range []m{w.lines("6083", "23")[0]["child"].(m), purchased[0]} {
+		if _, ok := v["part"]; ok || v["name"] != "Renamed" || v["brand"] != "SKF" || v["model"] != "NEW" {
+			t.Fatalf("%v", v)
+		}
+	}
+	w.status(w.refresh(w.admin), 200)
+	wantDetails(t, w.lines("6083", "23")[0]["child"].(m), "active")
+}
+
 func TestBOMPartbookRefreshAndMissing(t *testing.T) {
 	w, tr := newPartbookWorld(t, nil)
 	r := w.status(w.refresh(w.admin), 200)
@@ -279,10 +355,10 @@ func TestBOMPartbookRefreshAndMissing(t *testing.T) {
 		t.Fatalf("%s", r.Body)
 	}
 	a, b := w.cacheRow(pbA), w.cacheRow(pbB)
-	if a.Status != "missing" || a.Name != "Flange bearing" || a.Brand != "NSK" || a.Model != "F-608" || len(a.CategoryPath) != 2 {
+	if a.Status != "missing" || a.Name != "Flange bearing" || a.Details == nil || len(a.CategoryPath) != 2 {
 		t.Fatalf("%+v", a)
 	}
-	if b.Status != "inactive" || b.Name != "Plain bearing 2" || b.Model != "P-2" {
+	if b.Status != "inactive" || b.Name != "Plain bearing 2" || b.Details.ManufacturerParts[0].MPN != "P-2" {
 		t.Fatalf("%+v", b)
 	}
 	if _, after := w.draft("6083", "23"); after != tag {
@@ -291,8 +367,14 @@ func TestBOMPartbookRefreshAndMissing(t *testing.T) {
 	if w.env.Partbook.Calls("/companies/"+companyNSK) != companyReads+1 || w.env.Partbook.Calls("/categories/"+catBearing) != categoryReads+1 {
 		t.Fatal("a company or category was read more than once in one request")
 	}
-	if got := w.lines("6083", "23")[0]["child"].(m)["status"]; got != "missing" {
+	got := w.lines("6083", "23")[0]["child"].(m)
+	if got["status"] != "missing" {
 		t.Fatalf("%v", got)
+	}
+	wantDetails(t, got, "missing")
+	// The details keep the time they were read, not when the part was missed.
+	if !a.FetchedAt.After(a.Details.FetchedAt) || got["part"].(m)["fetchedAt"] != a.Details.FetchedAt.UTC().Format(time.RFC3339Nano) {
+		t.Fatalf("row %v, details %v, shown %v", a.FetchedAt, a.Details.FetchedAt, got["part"])
 	}
 	// A new line for the deleted part is refused.
 	fieldError(t, w.addLine("6083", "23", lineBody(tr.top, "partbook", pbA, 1)), "childId", "not_found")
@@ -402,12 +484,20 @@ func TestBOMLinkMergeLimits(t *testing.T) {
 	w.status(w.addLine("6083", "23", m{"parentItemId": tr.top, "childKind": "custom", "childId": cid, "quantity": 1, "note": note}), 201)
 	top, topResp := w.mkLine("6083", "23", tr.top, "partbook", pbB, 1)
 	w.status(w.lineCall(w.admin, "PATCH", "6083", "23", str(top["id"]), etag(topResp), m{"note": note}), 200)
-	before := str(w.lines("6083", "23"))
+	// The lines without the cached data, which a refused link does refresh.
+	lines := func() string {
+		ls := w.lines("6083", "23")
+		for _, l := range ls {
+			delete(l, "child")
+		}
+		return str(ls)
+	}
+	before := lines()
 	_, tag := w.draft("6083", "23")
 
 	fieldError(t, w.link(cid, `"1"`, pbA), "partbookId", "out_of_range") // quantity
 	fieldError(t, w.link(cid, `"1"`, pbB), "partbookId", "out_of_range") // note: 250+1+250
-	if _, after := w.draft("6083", "23"); after != tag || str(w.lines("6083", "23")) != before {
+	if _, after := w.draft("6083", "23"); after != tag || lines() != before {
 		t.Fatal("a refused link changed the draft")
 	}
 }

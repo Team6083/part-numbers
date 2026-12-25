@@ -75,11 +75,13 @@ func (a *App) cachePart(ctx context.Context, id string, memo *partbook.Memo) (ca
 	if err != nil {
 		return false, err
 	}
+	p.Details.FetchedAt = t
 	_, err = a.Store.PartbookCache().UpdateOne(ctx, bson.M{"partbookId": id}, bson.M{
 		"$set": bson.M{
-			"name": p.Name, "brand": p.Brand, "model": p.Model, "categoryId": p.CategoryID,
-			"categoryPath": p.CategoryPath, "status": p.Status, "fetchedAt": t, "updatedAt": t,
+			"name": p.Details.Name, "part": p.Details, "categoryId": p.CategoryID,
+			"categoryPath": p.CategoryPath, "status": p.Details.Status, "fetchedAt": t, "updatedAt": t,
 		},
+		"$unset":       bson.M{"brand": "", "model": ""},
 		"$inc":         bson.M{"version": 1},
 		"$setOnInsert": bson.M{"_id": store.NewID(), "createdAt": t},
 	}, options.UpdateOne().SetUpsert(true))
@@ -214,7 +216,7 @@ type partbookHitView struct {
 }
 
 // searchPartbook passes a name search on to partbook. It does not write the
-// cache: a search result has no brand or model.
+// cache: a search result lacks most of what the cache holds.
 func (a *App) searchPartbook(w http.ResponseWriter, r *http.Request) error {
 	p, err := a.Principal(r, false)
 	if err != nil {

@@ -2,6 +2,7 @@ package partbook_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -58,18 +59,24 @@ func (e *env) client(mods ...func(*partbook.Options)) *partbook.Client {
 
 func TestFetchPart(t *testing.T) {
 	e := newEnv(t)
+	e.pb.NameCategory(catTop, "Bearings")
+	e.pb.NameCategory(catSub, "Flanged")
 	c := e.client()
 	memo := partbook.NewMemo()
 	p, err := c.FetchPart(t.Context(), partA, memo)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The first active manufacturer part by mpn.
-	if p.Name != "Flange bearing" || p.Brand != "NSK" || p.Model != "F-608" || p.Status != "active" ||
+	d := p.Details
+	// Every active manufacturer part, by mpn.
+	if mps := d.ManufacturerParts; len(mps) != 2 || mps[0].MPN != "F-608" || mps[1].MPN != "Z-9" || mps[0].Company != "NSK" {
+		t.Fatalf("%+v", mps)
+	}
+	if d.Name != "Flange bearing" || d.Status != "active" || !slices.Equal(d.Category, []string{"Bearings", "Flanged"}) ||
 		p.CategoryID != catSub || !slices.Equal(p.CategoryPath, []string{catTop, catSub}) {
 		t.Fatalf("%+v", p)
 	}
-	if p, err = c.FetchPart(t.Context(), partB, memo); err != nil || p.Status != "inactive" {
+	if p, err = c.FetchPart(t.Context(), partB, memo); err != nil || p.Details.Status != "inactive" {
 		t.Fatalf("%v %+v", err, p)
 	}
 	if n, m := e.pb.Calls("/categories/"+catSub), e.pb.Calls("/companies/"+company); n != 1 || m != 1 {
@@ -77,8 +84,80 @@ func TestFetchPart(t *testing.T) {
 	}
 	e.pb.PutPart(testutil.FakePart{ID: partA, Name: "Bare", CategoryID: catTop})
 	p, err = c.FetchPart(t.Context(), partA, nil)
-	if err != nil || p.Brand != "" || p.Model != "" || !slices.Equal(p.CategoryPath, []string{catTop}) {
+	// Empty lists, not null.
+	if err != nil || p.Details.ManufacturerParts == nil || len(p.Details.ManufacturerParts) != 0 ||
+		p.Details.SupplierParts == nil || p.Details.Parameters == nil || !slices.Equal(p.CategoryPath, []string{catTop}) {
 		t.Fatalf("%v %+v", err, p)
+	}
+}
+
+func TestFetchPartDetails(t *testing.T) {
+	e := newEnv(t)
+	const shop = "eeeeeeeeeeeeeeeeeeeeeeee"
+	e.pb.AddCompany(shop, "Corner shop")
+	part := testutil.FakePart{
+		ID: partA, Name: "Belt", CategoryID: catSub, Description: "Open belt", Unit: "m",
+		Parameters: []testutil.FakeParameter{{Name: "Width", Value: "9", Unit: "mm"}, {Name: "Profile", Value: "HTD"}},
+		Suppliers: []testutil.FakeSupplierPart{
+			{ID: "s1", CompanyID: shop, SKU: "B-9", URL: "https://shop.example/b9", PackQuantity: "10", PackUnit: "ft", ManufacturerPartID: "m1", Description: "roll"},
+			{ID: "s2", CompanyID: "ffffffffffffffffffffffff", URL: "https://gone.example"},
+			{ID: "s3", CompanyID: shop, SKU: "old", Status: "inactive"},
+		},
+	}
+	mp := testutil.FakeManufacturerPart{ID: "m1", CompanyID: company, MPN: "HTD-9", URL: "https://nsk.example/9", Description: "black"}
+	e.pb.PutPart(part, mp)
+	part.ID = partB
+	e.pb.PutPart(part, mp)
+	c, memo := e.client(), partbook.NewMemo()
+	p, err := c.FetchPart(t.Context(), partA, memo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := json.Marshal(p.Details)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"name":"Belt","description":"Open belt","category":["` + catTop + `","` + catSub + `"],"unit":"m","status":"active",` +
+		`"parameters":[{"name":"Width","value":"9","unit":"mm"},{"name":"Profile","value":"HTD","unit":null}],` +
+		`"manufacturerParts":[{"id":"m1","company":"NSK","mpn":"HTD-9","url":"https://nsk.example/9","description":"black"}],` +
+		`"supplierParts":[{"id":"s1","company":"Corner shop","sku":"B-9","url":"https://shop.example/b9","packQuantity":"10","packUnit":"ft","manufacturerPartId":"m1","description":"roll"},` +
+		`{"id":"s2","company":"","sku":null,"url":"https://gone.example","packQuantity":"1","packUnit":null,"manufacturerPartId":null,"description":""}],` +
+		`"fetchedAt":"0001-01-01T00:00:00Z"}`
+	if string(got) != want {
+		t.Fatalf("got  %s\nwant %s", got, want)
+	}
+	if _, err := c.FetchPart(t.Context(), partB, memo); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/parameter-templates", "/companies/" + shop, "/companies/" + company, "/categories/" + catTop} {
+		if n := e.pb.Calls(path); n != 1 {
+			t.Errorf("%s read %d times", path, n)
+		}
+	}
+}
+
+// A parameter created after the names were read is not lost.
+func TestFetchPartNewParameter(t *testing.T) {
+	e := newEnv(t)
+	c, memo := e.client(), partbook.NewMemo()
+	put := func(id string, names ...string) {
+		part := testutil.FakePart{ID: id, Name: "Belt", CategoryID: catSub}
+		for _, n := range names {
+			part.Parameters = append(part.Parameters, testutil.FakeParameter{Name: n, Value: "1"})
+		}
+		e.pb.PutPart(part)
+	}
+	put(partA, "Width")
+	if _, err := c.FetchPart(t.Context(), partA, memo); err != nil {
+		t.Fatal(err)
+	}
+	put(partB, "Width", "Pitch")
+	p, err := c.FetchPart(t.Context(), partB, memo)
+	if err != nil || len(p.Details.Parameters) != 2 || p.Details.Parameters[1].Name != "Pitch" {
+		t.Fatalf("%v %+v", err, p)
+	}
+	if n := e.pb.Calls("/parameter-templates"); n != 2 {
+		t.Fatalf("names read %d times", n)
 	}
 }
 
