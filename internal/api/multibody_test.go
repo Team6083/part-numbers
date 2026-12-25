@@ -104,14 +104,14 @@ func TestMultibodyWithSerialScheme(t *testing.T) {
 	a1 := w.mkItem("sr", "1", "assembly", top, "A1")
 	a2 := w.mkItem("sr", "1", "assembly", top, "A2")
 	mb := w.mkItem("sr", "1", "multibody", str(a1["id"]), "MB")
-	if mb["code"] != "000003" || mb["folderPath"] != "sr-1-000001" {
+	if mb["code"] != "000003" || mb["folderPath"] != "SR-1-000001" {
 		t.Fatalf("%v", mb)
 	}
 	moved := w.status(w.patchItem(str(mb["id"]), m{"parentId": str(a2["id"])}), 200).JSON(t)
-	if moved["folderPath"] != "sr-1-000002" {
+	if moved["folderPath"] != "SR-1-000002" {
 		t.Fatalf("%v", moved)
 	}
-	if got := w.status(w.lookup(w.admin, "sr-1-000003"), 200).JSON(t); got["id"] != mb["id"] {
+	if got := w.status(w.lookup(w.admin, "SR-1-000003"), 200).JSON(t); got["id"] != mb["id"] {
 		t.Fatalf("%v", got)
 	}
 }
@@ -447,7 +447,7 @@ func TestReparentKeepsSourcePairs(t *testing.T) {
 		t.Fatalf("%q", c)
 	}
 	moved := w.status(w.patchItem(p1, m{"parentId": a2, "sourceId": mb2}), 200).JSON(t)
-	if moved["sourceId"] != mb2 || moved["folderPath"] != "sr-1-000002" {
+	if moved["sourceId"] != mb2 || moved["folderPath"] != "SR-1-000002" {
 		t.Fatalf("%v", moved)
 	}
 	// The source can follow once no part refers to it any more.

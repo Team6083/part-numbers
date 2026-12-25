@@ -78,6 +78,13 @@ type ProjectAccess struct {
 // {org} and {proj} path values and requires scope (use authz.NumberingView
 // for read endpoints). allowAnonymous marks anonymous-read endpoints.
 func (a *App) ProjectAccess(r *http.Request, scope authz.Scope, allowAnonymous bool) (*ProjectAccess, error) {
+	return a.projectAccess(r, scope, allowAnonymous, isWrite(r))
+}
+
+// projectAccess is ProjectAccess with the archived check under the caller's
+// control: a handler with a permission check of its own passes write false and
+// calls requireActive after that check, so that 403 comes before 409.
+func (a *App) projectAccess(r *http.Request, scope authz.Scope, allowAnonymous, write bool) (*ProjectAccess, error) {
 	p, err := a.Principal(r, allowAnonymous)
 	if err != nil {
 		return nil, err
@@ -101,7 +108,7 @@ func (a *App) ProjectAccess(r *http.Request, scope authz.Scope, allowAnonymous b
 		}
 		return nil, err
 	}
-	return a.authorizeProject(ctx, p, &org, &proj, scope, isWrite(r))
+	return a.authorizeProject(ctx, p, &org, &proj, scope, write)
 }
 
 // isWrite reports whether r may change something. Some reads need more than

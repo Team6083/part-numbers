@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/team6083/part-numbers/internal/store"
@@ -109,8 +110,8 @@ func TestPartNumberLongestPrefixWins(t *testing.T) {
 	w.createOrg("cd")
 	w.createProject("ab", "one", nil)
 	w.createProject("cd", "two", nil)
-	w.status(w.changePrefix(w.admin, "ab", "one", m{"prefix": "ab", "confirmPrefix": "ab-one"}), 200)
-	w.status(w.changePrefix(w.admin, "cd", "two", m{"prefix": "ab-cd", "confirmPrefix": "cd-two"}), 200)
+	w.status(w.changePrefix(w.admin, "ab", "one", m{"prefix": "ab", "confirmPrefix": "AB-ONE"}), 200)
+	w.status(w.changePrefix(w.admin, "cd", "two", m{"prefix": "ab-cd", "confirmPrefix": "CD-TWO"}), 200)
 	t1 := w.buildTree("ab", "one")
 	t2 := w.buildTree("cd", "two")
 
@@ -228,7 +229,7 @@ func TestSerialSchemeEndToEnd(t *testing.T) {
 	w.createOrg("sr")
 	w.createOrg("6083")
 	pr := w.createProject("sr", "1", m{"scheme": "serial"})
-	if pr["scheme"] != "serial" || pr["prefix"] != "sr-1" {
+	if pr["scheme"] != "serial" || pr["prefix"] != "SR-1" {
 		t.Fatalf("%v", pr)
 	}
 	w.createProject("6083", "23", nil) // an xxyy project next to it
@@ -247,14 +248,14 @@ func TestSerialSchemeEndToEnd(t *testing.T) {
 	p3 := w.mkItem("sr", "1", "part", top, "P3")
 	a4 := w.mkItem("sr", "1", "assembly", str(a1["id"]), "A4")
 	if a1["code"] != "000001" || p2["code"] != "000002" || p3["code"] != "000003" || a4["code"] != "000004" ||
-		a1["partNumber"] != "sr-1-000001" || p3["folderPath"] != "" ||
-		p2["folderPath"] != "sr-1-000001" || a4["folderPath"] != "sr-1-000001/sr-1-000004" {
+		a1["partNumber"] != "SR-1-000001" || p3["folderPath"] != "" ||
+		p2["folderPath"] != "SR-1-000001" || a4["folderPath"] != "SR-1-000001/SR-1-000004" {
 		t.Fatalf("%v %v %v %v", a1, p2, p3, a4)
 	}
 
 	// Parts can change parent in this scheme.
 	moved := w.status(w.patchItem(str(p2["id"]), m{"parentId": str(a4["id"])}), 200).JSON(t)
-	if moved["parentId"] != a4["id"] || moved["folderPath"] != "sr-1-000001/sr-1-000004" || moved["code"] != "000002" {
+	if moved["parentId"] != a4["id"] || moved["folderPath"] != "SR-1-000001/SR-1-000004" || moved["code"] != "000002" {
 		t.Fatalf("%v", moved)
 	}
 	// The common rules still apply: not under a part, not into a cycle, not the top.
@@ -275,11 +276,11 @@ func TestSerialSchemeEndToEnd(t *testing.T) {
 
 	// Lookup by full number, including after a prefix change; no type is
 	// encoded, so there is no type mismatch.
-	if got := w.status(w.lookup(w.admin, "sr-1-000002"), 200).JSON(t); got["id"] != p2["id"] || got["matchedAlias"] != false {
+	if got := w.status(w.lookup(w.admin, "SR-1-000002"), 200).JSON(t); got["id"] != p2["id"] || got["matchedAlias"] != false {
 		t.Fatalf("%v", got)
 	}
-	w.status(w.changePrefix(w.admin, "sr", "1", m{"prefix": "serial-one", "confirmPrefix": "sr-1"}), 200)
-	got := w.status(w.lookup(w.admin, "sr-1-000002"), 200).JSON(t)
+	w.status(w.changePrefix(w.admin, "sr", "1", m{"prefix": "serial-one", "confirmPrefix": "SR-1"}), 200)
+	got := w.status(w.lookup(w.admin, "SR-1-000002"), 200).JSON(t)
 	if got["id"] != p2["id"] || got["matchedAlias"] != true || got["partNumber"] != "serial-one-000002" ||
 		got["folderPath"] != "serial-one-000001/serial-one-000004" {
 		t.Fatalf("%v", got)
@@ -317,7 +318,7 @@ func TestLongKeyProjectEndToEnd(t *testing.T) {
 		t.Fatalf("%v", p["prefix"])
 	}
 	tr := w.buildTree(org, proj)
-	pn := org + "-" + proj + "-P-0401"
+	pn := strings.ToUpper(org+"-"+proj) + "-P-0401"
 	if got := w.status(w.lookup(w.admin, pn), 200).JSON(t); got["id"] != tr.p401 || got["partNumber"] != pn {
 		t.Fatalf("%v", got)
 	}

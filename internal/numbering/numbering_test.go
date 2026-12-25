@@ -117,3 +117,25 @@ func TestSplitLookupErrorAndUnknownScheme(t *testing.T) {
 		t.Fatalf("want unregistered scheme error, got %v", err)
 	}
 }
+
+func TestOrgPrefix(t *testing.T) {
+	tests := map[string]bool{"6083": true, "a": true, "Robo-Team": true, strings.Repeat("a", 23): true,
+		"": false, strings.Repeat("a", 24): false, "-a": false, "a-": false, "a--b": false, "a b": false, "a_b": false, "é": false}
+	for p, ok := range tests {
+		if (numbering.ValidateOrgPrefix(p) == nil) != ok {
+			t.Errorf("ValidateOrgPrefix(%q) want ok=%v", p, ok)
+		}
+	}
+	if got := numbering.DefaultOrgPrefix("robo1"); got != "ROBO1" {
+		t.Errorf("DefaultOrgPrefix = %q", got)
+	}
+	// The project key is uppercased; the org prefix keeps its case.
+	if got := numbering.DefaultPrefix("Robo", "26a"); got != "Robo-26A" {
+		t.Errorf("DefaultPrefix = %q", got)
+	}
+	// The longest org prefix and project key still fit in a project prefix.
+	long := numbering.DefaultPrefix(strings.Repeat("a", 23), strings.Repeat("b", 16))
+	if numbering.ValidatePrefix(long) != nil {
+		t.Errorf("default prefix %q is invalid", long)
+	}
+}

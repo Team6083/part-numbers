@@ -88,7 +88,7 @@ func TestMaximumLengthKeysFormValidPrefix(t *testing.T) {
 	ok, long := strings.Repeat("a", 16), strings.Repeat("b", 16)
 	w.createOrg(ok)
 	p := w.createProject(ok, long, nil)
-	if p["prefix"] != ok+"-"+long || len(p["prefix"].(string)) != 33 {
+	if p["prefix"] != strings.ToUpper(ok+"-"+long) || len(p["prefix"].(string)) != 33 {
 		t.Fatalf("%v", p["prefix"])
 	}
 }
@@ -103,7 +103,7 @@ func TestCreateProjectPrefixTaken(t *testing.T) {
 	w.status(w.do("POST", "/projects/6083/23/prefix", w.admin, m{"prefix": "ab-cd", "confirmPrefix": "6083-23"}, apitest.IfMatch(etag(p))), 200)
 	w.createOrg("ab")
 	w.code(w.do("POST", "/orgs/ab/projects", w.admin, m{"key": "cd", "name": "X"}), 409, "prefix_taken")
-	if n, _ := w.env.Store.Projects().CountDocuments(t.Context(), map[string]any{"prefix": "ab-cd", "key": "cd"}); n != 0 {
+	if n, _ := w.env.Store.Projects().CountDocuments(t.Context(), map[string]any{"prefixLower": "ab-cd", "key": "cd"}); n != 0 {
 		t.Fatal("project was stored despite prefix_taken")
 	}
 	// The failed transaction left no stray items either.

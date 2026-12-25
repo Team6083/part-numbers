@@ -61,13 +61,13 @@ func TestMaterialLifecycle(t *testing.T) {
 		r.Header.Get("Location") != "/api/v1/materials/"+str(pla["id"]) {
 		t.Fatalf("%v %v", r.Header, pla)
 	}
-	alu := w.mkMaterial("Plate 3T 6061", m{"sortOrder": -5})
+	alu := w.mkMaterial("6061-T6 Aluminium", m{"sortOrder": -5})
 	w.mkMaterial("Brass", m{"sortOrder": 10})
 	w.mkMaterial("Acrylic", nil) // sortOrder 0, ties with PLA+ and sorts before it by name
 
 	// Names are unique ignoring case; invalid bodies are rejected.
 	w.code(w.do("POST", "/materials", w.admin, m{"name": "3d pla+"}), 409, "material_exists")
-	w.code(w.do("POST", "/materials", w.admin, m{"name": "PLATE 3T 6061"}), 409, "material_exists")
+	w.code(w.do("POST", "/materials", w.admin, m{"name": "6061-T6 ALUMINIUM"}), 409, "material_exists")
 	for _, body := range []m{{"name": ""}, {"name": " x"}, {"name": strings.Repeat("n", 101)}, {"name": "x", "status": "retired"}, {}} {
 		w.code(w.do("POST", "/materials", w.admin, body, apitest.InvalidRequest()), 400, "invalid_request")
 	}
@@ -84,7 +84,7 @@ func TestMaterialLifecycle(t *testing.T) {
 		return out
 	}
 	// By sortOrder, then name ("3D" sorts before "Acrylic").
-	if got := names("/materials"); strings.Join(got, "|") != "Plate 3T 6061|3D PLA+|Acrylic|Brass" {
+	if got := names("/materials"); strings.Join(got, "|") != "6061-T6 Aluminium|3D PLA+|Acrylic|Brass" {
 		t.Fatalf("%v", got)
 	}
 
@@ -99,8 +99,8 @@ func TestMaterialLifecycle(t *testing.T) {
 	w.code(w.matCall(w.admin, id, m{"id": "x"}, apitest.InvalidRequest()), 400, "invalid_request")
 
 	// Rename (also case only), retire, reorder.
-	up := w.status(w.matCall(w.admin, id, m{"name": "PLATE 3T 6061", "status": "retired", "sortOrder": 3}), 200)
-	if v := up.JSON(t); etag(up) != `"2"` || v["name"] != "PLATE 3T 6061" || v["status"] != "retired" || v["sortOrder"] != float64(3) {
+	up := w.status(w.matCall(w.admin, id, m{"name": "6061-T6 ALUMINIUM", "status": "retired", "sortOrder": 3}), 200)
+	if v := up.JSON(t); etag(up) != `"2"` || v["name"] != "6061-T6 ALUMINIUM" || v["status"] != "retired" || v["sortOrder"] != float64(3) {
 		t.Fatalf("%v", v)
 	}
 	// An empty change is not written.
@@ -110,7 +110,7 @@ func TestMaterialLifecycle(t *testing.T) {
 	w.code(w.matCall(w.admin, id, m{"name": "brass"}), 409, "material_exists")
 
 	// Filter by status; other values are rejected.
-	if got := names("/materials?status=retired"); len(got) != 1 || got[0] != "PLATE 3T 6061" {
+	if got := names("/materials?status=retired"); len(got) != 1 || got[0] != "6061-T6 ALUMINIUM" {
 		t.Fatalf("%v", got)
 	}
 	if got := names("/materials?status=active"); len(got) != 3 {
