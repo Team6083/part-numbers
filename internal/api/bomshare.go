@@ -15,6 +15,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 
 	"github.com/team6083/part-numbers/internal/audit"
+	"github.com/team6083/part-numbers/internal/auth"
 	"github.com/team6083/part-numbers/internal/authz"
 	"github.com/team6083/part-numbers/internal/httpx"
 	"github.com/team6083/part-numbers/internal/store"
@@ -93,16 +94,16 @@ func openShareToken(key []byte, l *store.BOMShareLink) *string {
 }
 
 type shareLinkView struct {
-	Token     *string     `json:"token"`
-	CreatedBy store.Actor `json:"createdBy"`
-	CreatedAt time.Time   `json:"createdAt"`
+	Token     *string   `json:"token"`
+	CreatedBy actorView `json:"createdBy"`
+	CreatedAt time.Time `json:"createdAt"`
 }
 
 // writeShareLink sends the link with its id as the ETag: a link never changes,
 // but the release can get another one.
-func writeShareLink(w http.ResponseWriter, status int, l *store.BOMShareLink, token *string) {
+func (a *App) writeShareLink(w http.ResponseWriter, ctx context.Context, status int, p *auth.Principal, l *store.BOMShareLink, token *string) {
 	w.Header().Set("ETag", `"`+l.ID+`"`)
-	httpx.WriteJSON(w, status, shareLinkView{Token: token, CreatedBy: l.CreatedBy, CreatedAt: l.CreatedAt.UTC()})
+	httpx.WriteJSON(w, status, shareLinkView{Token: token, CreatedBy: a.actorUsers(ctx, p, l.CreatedBy).actor(l.CreatedBy), CreatedAt: l.CreatedAt.UTC()})
 }
 
 type sharedReleaseView struct {
@@ -161,7 +162,7 @@ func (a *App) createShareLink(w http.ResponseWriter, r *http.Request) error {
 	}
 	a.auditShareLink(r.Context(), acc, "bom_share_link_create", releaseID)
 	w.Header().Set("Location", bomLocation(acc, "/releases/"+strconv.Itoa(no)+"/share-link"))
-	writeShareLink(w, http.StatusCreated, &link, &token)
+	a.writeShareLink(w, r.Context(), http.StatusCreated, acc.Principal, &link, &token)
 	return nil
 }
 
@@ -181,7 +182,7 @@ func (a *App) loadShareLink(ctx context.Context, releaseID string) (*store.BOMSh
 }
 
 func (a *App) getShareLink(w http.ResponseWriter, r *http.Request) error {
-	_, _, releaseID, err := a.shareTarget(r)
+	acc, _, releaseID, err := a.shareTarget(r)
 	if err != nil {
 		return err
 	}
@@ -189,7 +190,7 @@ func (a *App) getShareLink(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	writeShareLink(w, http.StatusOK, link, openShareToken(a.Config.ShareLinkKey, link))
+	a.writeShareLink(w, r.Context(), http.StatusOK, acc.Principal, link, openShareToken(a.Config.ShareLinkKey, link))
 	return nil
 }
 
@@ -259,7 +260,7 @@ func (a *App) getSharedRelease(w http.ResponseWriter, r *http.Request) error {
 	}
 	httpx.WriteJSON(w, http.StatusOK, sharedReleaseView{
 		OrgName: org.Name, ProjectKey: org.Key + "/" + proj.Key, ProjectName: proj.Name,
-		Release: newReleaseView(nil, &rel),
+		Release: newReleaseView(nil, nil, &rel),
 	})
 	return nil
 }

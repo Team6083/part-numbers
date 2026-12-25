@@ -123,6 +123,7 @@ func TestEnsureIndexes(t *testing.T) {
 		store.CollPrefixAliases: {"prefixLower_unique"},
 		store.CollItems:         {"projectId_code_unique", "projectId_parentId"},
 		store.CollBindings:      {"scope_subject_unique", "subject"},
+		store.CollUsers:         {"searchNames"},
 	}
 	for coll, names := range want {
 		cur, err := s.DB().Collection(coll).Indexes().List(ctx)

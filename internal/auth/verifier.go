@@ -87,7 +87,6 @@ func NewVerifier(cfg *config.Config, opts VerifierOptions) *Verifier {
 
 type tokenClaims struct {
 	Typ         string `json:"typ"`
-	Name        string `json:"name"`
 	Preferred   string `json:"preferred_username"`
 	Email       string `json:"email"`
 	RealmAccess struct {
@@ -145,7 +144,7 @@ func (v *Verifier) Verify(ctx context.Context, raw string) (*Principal, error) {
 		return nil, unauthenticated(fmt.Sprintf("token typ %q is not Bearer", claims.Typ), nil)
 	}
 
-	name := claims.Name
+	name, _ := all["name"].(string)
 	if name == "" {
 		name = claims.Preferred
 	}
@@ -159,6 +158,7 @@ func (v *Verifier) Verify(ctx context.Context, raw string) (*Principal, error) {
 	groups := v.groups(all[v.cfg.OIDCGroupsClaim])
 
 	p := NewPrincipal(v.cfg, std.Subject, name, claims.Email, groups, realm, client)
+	p.Profile = nameProfile(all)
 	if !p.Allowed {
 		return nil, &Error{Kind: ErrMissingRole, Reason: "no ALLOWED_ROLES role"}
 	}

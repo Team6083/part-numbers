@@ -5,6 +5,7 @@ import (
 
 	"github.com/team6083/part-numbers/internal/auth"
 	"github.com/team6083/part-numbers/internal/httpx"
+	"github.com/team6083/part-numbers/internal/store"
 )
 
 func init() {
@@ -17,6 +18,8 @@ type userView struct {
 	ID    string `json:"id"`
 	Email string `json:"email"`
 	Name  string `json:"name"`
+
+	Profile store.NameProfile `json:"profile,omitempty"`
 }
 
 // searchUsers serves GET /users?query=&limit= for admins who need to bind
@@ -39,7 +42,7 @@ func (a *App) searchUsers(w http.ResponseWriter, r *http.Request) error {
 	}
 	items := make([]userView, 0, len(us))
 	for _, u := range us {
-		items = append(items, userView{ID: u.ID, Email: u.Email, Name: u.Name})
+		items = append(items, userView{ID: u.ID, Email: u.Email, Name: u.Name, Profile: u.Profile})
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
 	return nil

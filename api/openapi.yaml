@@ -1977,12 +1977,12 @@ paths:
       tags: [Users]
       operationId: searchUsers
       summary: Search users to bind (admin of any org or project)
-      description: Prefix search on email or name. Not paginated; at most 20 results.
+      description: Case-insensitive prefix search on email, name, nickname, given name, family name, and family name directly followed by given name. Not paginated; at most 20 results.
       parameters:
         - name: query
           in: query
           required: false
-          description: Prefix of the user's email or name.
+          description: Prefix of the user's email or of one of their names.
           schema: {type: string}
         - name: limit
           in: query
@@ -2169,7 +2169,23 @@ components:
       required: [id, name]
       properties:
         id: {type: string, description: Token `sub`.}
-        name: {type: string}
+        name: {type: string, description: Name at the time of the action. Use it when there is no `profile`.}
+        profile: {$ref: "#/components/schemas/NameProfile"}
+    NameProfile:
+      type: object
+      description: >-
+        The name claims from the latest access token the user called this API with, unchanged.
+        It is the current name, also on older records. Omitted when none is known.
+      minProperties: 1
+      additionalProperties: false
+      properties:
+        name: {type: string, maxLength: 200}
+        given_name: {type: string, maxLength: 200}
+        family_name: {type: string, maxLength: 200}
+        middle_name: {type: string, maxLength: 200}
+        nickname: {type: string, maxLength: 200}
+        name_preference: {type: string, maxLength: 200}
+        name_order_preference: {type: string, maxLength: 200}
     Me:
       type: object
       required: [sub, name, email, roles, isAdmin, allowed]
@@ -2961,6 +2977,10 @@ components:
           type: string
           description: Full group path (`/6083/mech`), realm role name, `<client-id>:<role>`, or user `sub`.
         subjectDisplay: {type: string, description: User name for `user` bindings; otherwise equal to `subject`.}
+        subjectProfile:
+          allOf:
+            - $ref: "#/components/schemas/NameProfile"
+          description: Current name claims of the user; only for `user` bindings.
         role: {$ref: "#/components/schemas/Role"}
         createdBy: {$ref: "#/components/schemas/Actor"}
         createdAt: {type: string, format: date-time}
@@ -2996,6 +3016,7 @@ components:
         id: {type: string, description: Token `sub`.}
         email: {type: string}
         name: {type: string}
+        profile: {$ref: "#/components/schemas/NameProfile"}
     UserList:
       type: object
       required: [items]

@@ -34,29 +34,26 @@ const (
 )
 
 type customPartView struct {
-	ID               string       `json:"id"`
-	Name             string       `json:"name"`
-	Brand            string       `json:"brand"`
-	Model            string       `json:"model"`
-	URL              string       `json:"url"`
-	Note             string       `json:"note"`
-	LinkedPartbookID *string      `json:"linkedPartbookId"`
-	CreatedBy        *store.Actor `json:"createdBy,omitempty"`
-	Version          int64        `json:"version"`
-	CreatedAt        time.Time    `json:"createdAt"`
-	UpdatedAt        time.Time    `json:"updatedAt"`
+	ID               string     `json:"id"`
+	Name             string     `json:"name"`
+	Brand            string     `json:"brand"`
+	Model            string     `json:"model"`
+	URL              string     `json:"url"`
+	Note             string     `json:"note"`
+	LinkedPartbookID *string    `json:"linkedPartbookId"`
+	CreatedBy        *actorView `json:"createdBy,omitempty"`
+	Version          int64      `json:"version"`
+	CreatedAt        time.Time  `json:"createdAt"`
+	UpdatedAt        time.Time  `json:"updatedAt"`
 }
 
-func newCustomPartView(p *auth.Principal, c *store.CustomPart) customPartView {
+func newCustomPartView(p *auth.Principal, users knownUsers, c *store.CustomPart) customPartView {
 	v := customPartView{
 		ID: c.ID, Name: c.Name, Brand: c.Brand, Model: c.Model, URL: c.URL, Note: c.Note,
 		LinkedPartbookID: c.LinkedPartbookID, Version: c.Version,
 		CreatedAt: c.CreatedAt.UTC(), UpdatedAt: c.UpdatedAt.UTC(),
 	}
-	if !p.IsAnonymous() {
-		cb := c.CreatedBy
-		v.CreatedBy = &cb
-	}
+	v.CreatedBy = users.actorFor(p, c.CreatedBy)
 	return v
 }
 
@@ -110,9 +107,14 @@ func (a *App) listCustomParts(w http.ResponseWriter, r *http.Request) error {
 	if err := cur.All(r.Context(), &parts); err != nil {
 		return err
 	}
+	actors := make([]store.Actor, len(parts))
+	for i := range parts {
+		actors[i] = parts[i].CreatedBy
+	}
+	users := a.actorUsers(r.Context(), acc.Principal, actors...)
 	out := make([]customPartView, len(parts))
 	for i := range parts {
-		out[i] = newCustomPartView(acc.Principal, &parts[i])
+		out[i] = newCustomPartView(acc.Principal, users, &parts[i])
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": out})
 	return nil
@@ -160,7 +162,7 @@ func (a *App) createCustomPart(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	writeCreated(w, bomLocation(acc, "/custom-parts/"+cp.ID), cp.Version, newCustomPartView(acc.Principal, &cp))
+	writeCreated(w, bomLocation(acc, "/custom-parts/"+cp.ID), cp.Version, newCustomPartView(acc.Principal, a.actorUsers(r.Context(), acc.Principal, cp.CreatedBy), &cp))
 	return nil
 }
 
@@ -265,6 +267,6 @@ func (a *App) updateCustomPart(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	writeVersioned(w, http.StatusOK, out.Version, newCustomPartView(acc.Principal, &out))
+	writeVersioned(w, http.StatusOK, out.Version, newCustomPartView(acc.Principal, a.actorUsers(r.Context(), acc.Principal, out.CreatedBy), &out))
 	return nil
 }
