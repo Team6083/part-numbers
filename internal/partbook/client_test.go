@@ -136,6 +136,31 @@ func TestFetchPartDetails(t *testing.T) {
 	}
 }
 
+// A parameter created after the names were read is not lost.
+func TestFetchPartNewParameter(t *testing.T) {
+	e := newEnv(t)
+	c, memo := e.client(), partbook.NewMemo()
+	put := func(id string, names ...string) {
+		part := testutil.FakePart{ID: id, Name: "Belt", CategoryID: catSub}
+		for _, n := range names {
+			part.Parameters = append(part.Parameters, testutil.FakeParameter{Name: n, Value: "1"})
+		}
+		e.pb.PutPart(part)
+	}
+	put(partA, "Width")
+	if _, err := c.FetchPart(t.Context(), partA, memo); err != nil {
+		t.Fatal(err)
+	}
+	put(partB, "Width", "Pitch")
+	p, err := c.FetchPart(t.Context(), partB, memo)
+	if err != nil || len(p.Details.Parameters) != 2 || p.Details.Parameters[1].Name != "Pitch" {
+		t.Fatalf("%v %+v", err, p)
+	}
+	if n := e.pb.Calls("/parameter-templates"); n != 2 {
+		t.Fatalf("names read %d times", n)
+	}
+}
+
 func TestSearch(t *testing.T) {
 	e := newEnv(t)
 	hits, err := e.client().Search(t.Context(), "BEAR", 5)

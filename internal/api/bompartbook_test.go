@@ -313,6 +313,25 @@ func TestBOMPartbookOldCacheRow(t *testing.T) {
 	old(snap["purchased"].([]any)[0].(m))
 }
 
+// A row that has both was last written by an older version, which leaves part
+// alone: part is outdated and must not be shown.
+func TestBOMPartbookRowFromOlderVersion(t *testing.T) {
+	w, tr := newPartbookWorld(t, nil)
+	w.mkLine("6083", "23", tr.top, "partbook", pbA, 1)
+	if _, err := w.env.Store.PartbookCache().UpdateOne(t.Context(), bson.M{"partbookId": pbA},
+		bson.M{"$set": bson.M{"name": "Renamed", "brand": "SKF", "model": "NEW"}}); err != nil {
+		t.Fatal(err)
+	}
+	_, purchased, _ := w.totals("6083", "23")
+	for _, v := range []m{w.lines("6083", "23")[0]["child"].(m), purchased[0]} {
+		if _, ok := v["part"]; ok || v["name"] != "Renamed" || v["brand"] != "SKF" || v["model"] != "NEW" {
+			t.Fatalf("%v", v)
+		}
+	}
+	w.status(w.refresh(w.admin), 200)
+	wantDetails(t, w.lines("6083", "23")[0]["child"].(m), "active")
+}
+
 func TestBOMPartbookRefreshAndMissing(t *testing.T) {
 	w, tr := newPartbookWorld(t, nil)
 	r := w.status(w.refresh(w.admin), 200)
@@ -353,6 +372,10 @@ func TestBOMPartbookRefreshAndMissing(t *testing.T) {
 		t.Fatalf("%v", got)
 	}
 	wantDetails(t, got, "missing")
+	// The details keep the time they were read, not when the part was missed.
+	if !a.FetchedAt.After(a.Details.FetchedAt) || got["part"].(m)["fetchedAt"] != a.Details.FetchedAt.UTC().Format(time.RFC3339Nano) {
+		t.Fatalf("row %v, details %v, shown %v", a.FetchedAt, a.Details.FetchedAt, got["part"])
+	}
 	// A new line for the deleted part is refused.
 	fieldError(t, w.addLine("6083", "23", lineBody(tr.top, "partbook", pbA, 1)), "childId", "not_found")
 

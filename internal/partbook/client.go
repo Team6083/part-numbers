@@ -269,14 +269,23 @@ func (c *Client) FetchPart(ctx context.Context, id string, memo *Memo) (*Part, e
 	return out, nil
 }
 
-// parameters names the effective parameter values of p. A value whose template
-// was created or deleted between the calls is left out.
+// parameters names the effective parameter values of p. The names are read
+// again for a template created since; a value whose template was deleted
+// between the calls is left out.
 func (c *Client) parameters(ctx context.Context, p *partDoc, memo *Memo) ([]store.PartbookParameter, error) {
 	out := []store.PartbookParameter{}
 	if len(p.Parameters) == 0 {
 		return out, nil
 	}
-	if memo.parameters == nil {
+	known := func() bool {
+		for _, v := range p.Parameters {
+			if _, ok := memo.parameters[v.TemplateID]; !ok {
+				return false
+			}
+		}
+		return true
+	}
+	if !known() {
 		var list struct {
 			Items []struct {
 				ID   string `json:"id"`

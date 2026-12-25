@@ -72,6 +72,17 @@ func (w *world) noToken(tokens ...string) {
 	}
 }
 
+// A shared release has everything about its partbook parts, as for a member.
+func TestSharedReleasePartbookDetails(t *testing.T) {
+	w, tr := newPartbookWorld(t, sharingOn())
+	w.mkLine("6083", "23", tr.top, "partbook", pbA, 1)
+	w.status(w.releaseNow(), 201)
+	rel := w.status(w.do("GET", sharedPath(w.share("1")), "", nil), 200).JSON(t)["release"].(m)
+	snap := rel["snapshot"].(m)
+	wantDetails(t, snap["purchased"].([]any)[0].(m), "active")
+	wantDetails(t, snap["totals"].(m)["purchased"].([]any)[0].(m), "active")
+}
+
 func TestShareLinkManagement(t *testing.T) {
 	w := newShareWorld(t, sharingOn())
 	viewer, editor, admin, stranger := w.signIn("v"), w.signIn("e"), w.signIn("a"), w.signIn("s")

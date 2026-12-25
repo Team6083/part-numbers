@@ -312,6 +312,9 @@ func TestBOMReleasePartbook(t *testing.T) {
 	if w.cacheRow(pbA).Status != "missing" {
 		t.Fatal("not marked missing")
 	}
+	snap := r.JSON(t)["snapshot"].(m)
+	wantDetails(t, snap["purchased"].([]any)[0].(m), "missing")
+	wantDetails(t, snap["totals"].(m)["purchased"].([]any)[0].(m), "missing")
 }
 
 func TestBOMReleasePartbookNotConfigured(t *testing.T) {

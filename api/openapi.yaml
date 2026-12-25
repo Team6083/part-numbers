@@ -2670,7 +2670,8 @@ components:
       type: object
       description: |
         Everything shown about a partbook part, as read at `fetchedAt`. Absent when the
-        part was last read before this existed, which is not the same as empty lists.
+        part was last read before this existed, which is not the same as empty lists. A
+        part that is `missing` keeps the data, and the `fetchedAt`, of its last read.
       required: [name, description, category, unit, status, parameters, manufacturerParts, supplierParts, fetchedAt]
       properties:
         name: {type: string}

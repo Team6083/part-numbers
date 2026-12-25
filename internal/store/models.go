@@ -333,7 +333,9 @@ type PartbookPart struct {
 	PartbookID string `bson:"partbookId" json:"partbookId"`
 	Name       string `bson:"name" json:"name"`
 	// Details is nil in a row written before details were read. Such a row
-	// has Brand and Model instead, which are never written any more.
+	// has Brand and Model instead, which are removed when Details is written:
+	// a row with both was last written by an older version, so its Details
+	// are outdated. Use CurrentDetails.
 	Details    *PartbookDetails `bson:"part,omitempty" json:"part,omitempty"`
 	Brand      *string          `bson:"brand,omitempty" json:"brand,omitempty"`
 	Model      *string          `bson:"model,omitempty" json:"model,omitempty"`
@@ -348,13 +350,14 @@ type PartbookPart struct {
 	UpdatedAt    time.Time `bson:"updatedAt" json:"updatedAt"`
 }
 
-// CurrentDetails is a copy of Details as the row stands now: a part marked
-// missing keeps its details but not its status. It is nil without Details.
+// CurrentDetails is a copy of Details with the current status: a part marked
+// missing keeps its details and the time they were read. It is nil when Brand
+// and Model are to be shown instead.
 func (p *PartbookPart) CurrentDetails() *PartbookDetails {
-	if p.Details == nil {
+	if p.Details == nil || p.Brand != nil {
 		return nil
 	}
 	d := *p.Details
-	d.Status, d.FetchedAt = p.Status, p.FetchedAt.UTC()
+	d.Status, d.FetchedAt = p.Status, d.FetchedAt.UTC()
 	return &d
 }
