@@ -3,6 +3,7 @@
 package config
 
 import (
+	"encoding/base64"
 	"fmt"
 	"log/slog"
 	"net/url"
@@ -39,8 +40,13 @@ type Config struct {
 	AdminRoles   RoleList
 
 	PublicProjectsEnabled bool
-	PlatformMode          string
-	CORSAllowedOrigins    []string
+	// ShareLinksEnabled allows public links to single BOM releases.
+	ShareLinksEnabled bool
+	// ShareLinkKey is the 32-byte AES key that encrypts stored share link
+	// tokens; nil when unset.
+	ShareLinkKey       []byte // secret: never log it
+	PlatformMode       string
+	CORSAllowedOrigins []string
 }
 
 // MetricsEnabled reports whether the ops server should run.
@@ -142,6 +148,18 @@ func Load(getenv func(string) string) (*Config, error) {
 	}
 
 	c.PublicProjectsEnabled = l.boolean("PUBLIC_PROJECTS_ENABLED", false)
+	c.ShareLinksEnabled = l.boolean("SHARE_LINKS_ENABLED", false)
+	if v := l.str("SHARE_LINK_KEY", ""); v != "" {
+		// The problem must not quote the value or the decoding error.
+		key, err := base64.StdEncoding.DecodeString(v)
+		if err != nil || len(key) != 32 {
+			l.fail("SHARE_LINK_KEY must be 32 bytes in standard base64")
+		} else {
+			c.ShareLinkKey = key
+		}
+	} else if c.ShareLinksEnabled {
+		l.fail("SHARE_LINK_KEY is required when SHARE_LINKS_ENABLED is true")
+	}
 	c.PlatformMode = l.str("PLATFORM_MODE", "standalone")
 	if c.PlatformMode != "standalone" {
 		l.fail("PLATFORM_MODE must be \"standalone\" (got %q); integrated mode is not supported yet", c.PlatformMode)
@@ -195,6 +213,8 @@ func (c *Config) Attrs() []slog.Attr {
 		slog.String("ALLOWED_ROLES", roles(c.AllowedRoles)),
 		slog.String("ADMIN_ROLES", c.AdminRoles.String()),
 		slog.Bool("PUBLIC_PROJECTS_ENABLED", c.PublicProjectsEnabled),
+		slog.Bool("SHARE_LINKS_ENABLED", c.ShareLinksEnabled),
+		slog.String("SHARE_LINK_KEY", secret(string(c.ShareLinkKey))),
 		slog.String("PLATFORM_MODE", c.PlatformMode),
 		slog.String("CORS_ALLOWED_ORIGINS", strings.Join(c.CORSAllowedOrigins, ",")),
 	}

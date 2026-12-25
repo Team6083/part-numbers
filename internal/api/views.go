@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -9,19 +10,31 @@ import (
 
 	"github.com/team6083/part-numbers/internal/auth"
 	"github.com/team6083/part-numbers/internal/authz"
+	"github.com/team6083/part-numbers/internal/numbering"
 	"github.com/team6083/part-numbers/internal/store"
 )
 
 // Response builders. The JSON shapes are fixed by api/openapi.yaml.
 
 type orgView struct {
-	ID        string    `json:"id"`
-	Key       string    `json:"key"`
-	Name      string    `json:"name"`
-	MyRole    *string   `json:"myRole"`
-	Version   int64     `json:"version"`
-	CreatedAt time.Time `json:"createdAt"`
-	UpdatedAt time.Time `json:"updatedAt"`
+	ID         string     `json:"id"`
+	Key        string     `json:"key"`
+	Name       string     `json:"name"`
+	Prefix     string     `json:"prefix"`
+	Status     string     `json:"status"`
+	ArchivedAt *time.Time `json:"archivedAt"`
+	MyRole     *string    `json:"myRole"`
+	Version    int64      `json:"version"`
+	CreatedAt  time.Time  `json:"createdAt"`
+	UpdatedAt  time.Time  `json:"updatedAt"`
+}
+
+// orgPrefix is what the default prefix of new projects of o starts with.
+func orgPrefix(o *store.Org) string {
+	if o.Prefix == "" { // stored before orgs had a prefix
+		return numbering.DefaultOrgPrefix(o.Key)
+	}
+	return o.Prefix
 }
 
 func (a *App) orgView(ctx context.Context, p *auth.Principal, o *store.Org) (orgView, error) {
@@ -33,8 +46,12 @@ func (a *App) orgView(ctx context.Context, p *auth.Principal, o *store.Org) (org
 }
 
 func newOrgView(o *store.Org, role string) orgView {
-	v := orgView{ID: o.ID, Key: o.Key, Name: o.Name, Version: o.Version,
+	v := orgView{ID: o.ID, Key: o.Key, Name: o.Name, Prefix: orgPrefix(o), Status: o.Status(), Version: o.Version,
 		CreatedAt: o.CreatedAt.UTC(), UpdatedAt: o.UpdatedAt.UTC()}
+	if o.ArchivedAt != nil {
+		t := o.ArchivedAt.UTC()
+		v.ArchivedAt = &t
+	}
 	if role != "" {
 		v.MyRole = &role
 	}
@@ -45,6 +62,7 @@ type projectView struct {
 	ID               string        `json:"id"`
 	OrgKey           string        `json:"orgKey"`
 	OrgName          string        `json:"orgName"`
+	OrgStatus        string        `json:"orgStatus"`
 	Key              string        `json:"key"`
 	Name             string        `json:"name"`
 	Visibility       string        `json:"visibility"`
@@ -113,6 +131,11 @@ func (a *App) projectViews(ctx context.Context, p *auth.Principal, projects []st
 				return nil, err
 			}
 		}
+		o := orgs[pr.OrgID]
+		if o != nil && o.Archived() {
+			// Nothing can be changed, so only the view scopes are left.
+			scopes = slices.DeleteFunc(scopes, func(s authz.Scope) bool { return authz.ViewScope(s) != s })
+		}
 		if scopes == nil {
 			scopes = []authz.Scope{}
 		}
@@ -125,8 +148,8 @@ func (a *App) projectViews(ctx context.Context, p *auth.Principal, projects []st
 			PreviousPrefixes: prev, Scheme: pr.Scheme, MyScopes: scopes, Version: pr.Version,
 			CreatedAt: pr.CreatedAt.UTC(), UpdatedAt: pr.UpdatedAt.UTC(),
 		}
-		if o := orgs[pr.OrgID]; o != nil {
-			v.OrgKey, v.OrgName = o.Key, o.Name
+		if o != nil {
+			v.OrgKey, v.OrgName, v.OrgStatus = o.Key, o.Name, o.Status()
 		}
 		out = append(out, v)
 	}

@@ -54,6 +54,9 @@ func (a *App) createProject(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	if err := requireActive(acc.Org); err != nil {
+		return err
+	}
 	var in projectCreate
 	if aerr := httpx.DecodeJSON(w, r, &in); aerr != nil {
 		return aerr
@@ -80,7 +83,7 @@ func (a *App) createProject(w http.ResponseWriter, r *http.Request) error {
 
 	org, p := acc.Org, acc.Principal
 	t := now()
-	prefix := numbering.DefaultPrefix(org.Key, in.Key)
+	prefix := numbering.DefaultPrefix(orgPrefix(org), in.Key)
 	proj := store.Project{
 		ID: store.NewID(), OrgID: org.ID, Key: in.Key, Name: in.Name, Visibility: visibility,
 		Prefix: prefix, PrefixLower: strings.ToLower(prefix), Scheme: sch.Name(),

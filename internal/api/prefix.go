@@ -35,11 +35,14 @@ type prefixResult struct {
 // changePrefix changes a project's prefix. Only the project document
 // and prefixAliases are written; item documents never are.
 func (a *App) changePrefix(w http.ResponseWriter, r *http.Request) error {
-	acc, err := a.ProjectAccess(r, authz.NumberingView, false)
+	acc, err := a.projectAccess(r, authz.NumberingView, false, false)
 	if err != nil {
 		return err
 	}
 	if err := RequireServerAdmin(acc.Principal); err != nil {
+		return err
+	}
+	if err := requireActive(acc.Org); err != nil {
 		return err
 	}
 	if aerr := httpx.CheckIfMatch(r, acc.Project.Version); aerr != nil {

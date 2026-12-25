@@ -136,6 +136,10 @@ func errPrefixTaken() *httpx.APIError {
 	return httpx.Conflict("prefix_taken", "The prefix is already used by another project.")
 }
 
+func errOrgArchived() *httpx.APIError {
+	return httpx.Conflict("org_archived", "The organization is archived; nothing in it can be changed.")
+}
+
 func isNoDocs(err error) bool { return errors.Is(err, mongo.ErrNoDocuments) }
 
 // pageByID reads one page of documents ordered by _id (ascending). The cursor

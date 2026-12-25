@@ -68,7 +68,7 @@ func (a *App) lookupPartNumber(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	// No view permission looks exactly like no such part number.
-	acc, err := a.ProjectAccessByID(ctx, p, sp.ProjectID, authz.NumberingView)
+	acc, err := a.ProjectAccessByID(ctx, p, sp.ProjectID, authz.NumberingView, false)
 	if err != nil {
 		return err
 	}

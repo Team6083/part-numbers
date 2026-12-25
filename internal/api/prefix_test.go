@@ -226,7 +226,7 @@ func TestPrefixSameValueIsNoOp(t *testing.T) {
 	// Changing only the letter case is a real change but needs no alias.
 	w.createOrg("cd")
 	w.createProject("cd", "ab", nil)
-	res = w.status(w.changePrefix(w.admin, "cd", "ab", m{"prefix": "CD-ab", "confirmPrefix": "cd-ab"}), 200).JSON(t)
+	res = w.status(w.changePrefix(w.admin, "cd", "ab", m{"prefix": "CD-ab", "confirmPrefix": "CD-AB"}), 200).JSON(t)
 	if res["prefix"] != "CD-ab" || res["affectedItems"] != float64(1) {
 		t.Fatalf("%v", res)
 	}
@@ -252,7 +252,7 @@ func TestConcurrentPrefixClaimsHaveOneWinner(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			results[i] = w.do("POST", "/projects/o/"+k+"/prefix", w.admin,
-				m{"prefix": "contested", "confirmPrefix": "o-" + k}, apitest.IfMatch(tags[k]))
+				m{"prefix": "contested", "confirmPrefix": "O-" + strings.ToUpper(k)}, apitest.IfMatch(tags[k]))
 		}()
 	}
 	wg.Wait()

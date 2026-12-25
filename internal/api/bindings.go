@@ -49,6 +49,11 @@ func (a *App) orgScope(r *http.Request) (*bindingScope, error) {
 	if err != nil {
 		return nil, err
 	}
+	if isWrite(r) {
+		if err := requireActive(acc.Org); err != nil {
+			return nil, err
+		}
+	}
 	return &bindingScope{Principal: acc.Principal, Type: store.ScopeOrg, ID: acc.Org.ID, Key: acc.Org.Key,
 		Location: apiPrefix + "/orgs/" + acc.Org.Key + "/bindings"}, nil
 }

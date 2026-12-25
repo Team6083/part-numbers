@@ -64,6 +64,10 @@ func (s *Store) EnsureIndexes(ctx context.Context) error {
 		{s.BOMReleases(), []mongo.IndexModel{
 			{Keys: bson.D{{Key: "projectId", Value: 1}, {Key: "releaseNo", Value: 1}}, Options: options.Index().SetUnique(true).SetName("projectId_releaseNo_unique")},
 		}},
+		{s.BOMShareLinks(), []mongo.IndexModel{
+			{Keys: bson.D{{Key: "tokenHash", Value: 1}}, Options: options.Index().SetUnique(true).SetName("tokenHash_unique")},
+			{Keys: bson.D{{Key: "releaseId", Value: 1}}, Options: options.Index().SetUnique(true).SetName("releaseId_unique")},
+		}},
 		// users use _id = sub, which MongoDB indexes already.
 	}
 	for _, sp := range specs {

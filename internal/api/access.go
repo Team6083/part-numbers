@@ -24,6 +24,8 @@ import (
 //     404 not_found (an anonymous caller gets 401 instead, so a missing and a
 //     private project look the same). With view but without the needed scope
 //     it is 403 forbidden.
+//  5. A write to anything in an archived org is 409 org_archived, for server
+//     admins too. Reads are not affected, and share links can be revoked.
 //
 // Typical use in a handler:
 //
@@ -76,6 +78,13 @@ type ProjectAccess struct {
 // {org} and {proj} path values and requires scope (use authz.NumberingView
 // for read endpoints). allowAnonymous marks anonymous-read endpoints.
 func (a *App) ProjectAccess(r *http.Request, scope authz.Scope, allowAnonymous bool) (*ProjectAccess, error) {
+	return a.projectAccess(r, scope, allowAnonymous, isWrite(r))
+}
+
+// projectAccess is ProjectAccess with the archived check under the caller's
+// control: a handler with a permission check of its own passes write false and
+// calls requireActive after that check, so that 403 comes before 409.
+func (a *App) projectAccess(r *http.Request, scope authz.Scope, allowAnonymous, write bool) (*ProjectAccess, error) {
 	p, err := a.Principal(r, allowAnonymous)
 	if err != nil {
 		return nil, err
@@ -99,12 +108,26 @@ func (a *App) ProjectAccess(r *http.Request, scope authz.Scope, allowAnonymous b
 		}
 		return nil, err
 	}
-	return a.authorizeProject(ctx, p, &org, &proj, scope)
+	return a.authorizeProject(ctx, p, &org, &proj, scope, write)
+}
+
+// isWrite reports whether r may change something. Some reads need more than
+// the view scope (listing bindings) and some writes only ask for it (changing
+// the prefix), so the method decides, not the scope.
+func isWrite(r *http.Request) bool { return r.Method != http.MethodGet && r.Method != http.MethodHead }
+
+// requireActive answers 409 org_archived when org is archived.
+func requireActive(org *store.Org) error {
+	if org.Archived() {
+		return errOrgArchived()
+	}
+	return nil
 }
 
 // ProjectAccessByID is ProjectAccess for a project addressed by id (item
-// endpoints). The principal must come from Principal.
-func (a *App) ProjectAccessByID(ctx context.Context, p *auth.Principal, projectID string, scope authz.Scope) (*ProjectAccess, error) {
+// endpoints). The principal must come from Principal; write says whether the
+// request changes something.
+func (a *App) ProjectAccessByID(ctx context.Context, p *auth.Principal, projectID string, scope authz.Scope, write bool) (*ProjectAccess, error) {
 	var proj store.Project
 	if err := a.Store.Projects().FindOne(ctx, map[string]any{"_id": projectID}).Decode(&proj); err != nil {
 		if isNoDocs(err) {
@@ -119,11 +142,12 @@ func (a *App) ProjectAccessByID(ctx context.Context, p *auth.Principal, projectI
 		}
 		return nil, err
 	}
-	return a.authorizeProject(ctx, p, &org, &proj, scope)
+	return a.authorizeProject(ctx, p, &org, &proj, scope, write)
 }
 
-// authorizeProject applies step 4: view first (404/401), then the scope (403).
-func (a *App) authorizeProject(ctx context.Context, p *auth.Principal, org *store.Org, proj *store.Project, scope authz.Scope) (*ProjectAccess, error) {
+// authorizeProject applies steps 4 and 5: view first (404/401), then the scope
+// (403), then the archived check for writes (409).
+func (a *App) authorizeProject(ctx context.Context, p *auth.Principal, org *store.Org, proj *store.Project, scope authz.Scope, write bool) (*ProjectAccess, error) {
 	viewScope := authz.ViewScope(scope)
 	view, err := a.Authorizer.Permitted(ctx, p, proj, viewScope)
 	if err != nil {
@@ -139,6 +163,11 @@ func (a *App) authorizeProject(ctx context.Context, p *auth.Principal, org *stor
 		}
 		if !ok {
 			return nil, httpx.Forbidden("You do not have permission to do this.")
+		}
+	}
+	if write {
+		if err := requireActive(org); err != nil {
+			return nil, err
 		}
 	}
 	return &ProjectAccess{Principal: p, Org: org, Project: proj}, nil
@@ -186,7 +215,9 @@ type OrgAccess struct {
 }
 
 // OrgAccess authorizes the org addressed by the {org} path value. A caller who
-// cannot see the org gets 404; one who can see it but lacks need gets 403.
+// cannot see the org gets 404; one who can see it but lacks need gets 403. It
+// does not look at the archived state, since unarchiving is a write as well:
+// other org writes call requireActive.
 func (a *App) OrgAccess(r *http.Request, need OrgNeed) (*OrgAccess, error) {
 	p, err := a.Principal(r, false)
 	if err != nil {

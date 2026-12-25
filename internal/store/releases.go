@@ -46,8 +46,8 @@ type Totals struct {
 	Purchased []TotalsPurchased `bson:"purchased" json:"purchased"`
 }
 
-// BOMRelease is a read-only snapshot of a draft. It is never changed after it
-// is written.
+// BOMRelease is a snapshot of a draft. After it is written only Label changes,
+// which increases Version.
 type BOMRelease struct {
 	ID           string           `bson:"_id"`
 	ProjectID    string           `bson:"projectId"`
@@ -140,4 +140,21 @@ type SnapshotPurchased struct {
 	CategoryID   string     `bson:"categoryId,omitempty" json:"categoryId,omitempty"`
 	CategoryPath []string   `bson:"categoryPath,omitempty" json:"categoryPath,omitempty"`
 	FetchedAt    *time.Time `bson:"fetchedAt,omitempty" json:"fetchedAt,omitempty"`
+}
+
+// BOMShareLink lets anyone holding Token read one release without signing in.
+// A release has at most one. The token is kept as is so that it can be shown
+// again to those who manage the link; it only guards data in the same
+// database. It must never be logged.
+type BOMShareLink struct {
+	ID string `bson:"_id"`
+	// TokenHash finds the link of a token. Queries can end up in the logs of
+	// MongoDB, so the token itself is never part of one.
+	TokenHash []byte `bson:"tokenHash"`
+	// TokenSealed is the encrypted token, for showing the link again.
+	TokenSealed []byte    `bson:"tokenSealed"`
+	ProjectID   string    `bson:"projectId"`
+	ReleaseID   string    `bson:"releaseId"`
+	CreatedBy   Actor     `bson:"createdBy"`
+	CreatedAt   time.Time `bson:"createdAt"`
 }

@@ -24,6 +24,8 @@ func Config(tb testing.TB, issuerURL string, overrides map[string]string) *confi
 		"OIDC_ISSUER":   issuerURL,
 		"OIDC_AUDIENCE": Audience,
 		"ADMIN_ROLES":   AdminRole,
+		// 32 zero bytes
+		"SHARE_LINK_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
 	}
 	for k, v := range overrides {
 		env[k] = v

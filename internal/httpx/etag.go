@@ -17,12 +17,19 @@ func SetETag(w http.ResponseWriter, version int64) { w.Header().Set("ETag", Form
 type IfMatch struct {
 	weak    bool
 	version int64 // -1 when the tag is not one of our numeric versions
+	tag     string
 }
 
 // Matches reports whether the header matches the current version using strong
 // comparison: weak tags and tags that are not a version never match.
 func (m IfMatch) Matches(current int64) bool {
 	return !m.weak && m.version == current
+}
+
+// MatchesTag is Matches for a resource whose tag is not a version number; tag
+// is without the quotes.
+func (m IfMatch) MatchesTag(tag string) bool {
+	return !m.weak && m.tag == tag
 }
 
 // ParseIfMatch reads the If-Match request header.
@@ -60,7 +67,7 @@ func ParseIfMatch(r *http.Request) (IfMatch, *APIError) {
 	if err != nil || n < 0 {
 		n = -1
 	}
-	return IfMatch{weak: weak, version: n}, nil
+	return IfMatch{weak: weak, version: n, tag: inner}, nil
 }
 
 // CheckIfMatch parses If-Match and compares it with the current version. It
