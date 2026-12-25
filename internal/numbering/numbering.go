@@ -35,8 +35,24 @@ func ValidatePrefix(p string) error {
 	return nil
 }
 
-// DefaultPrefix is "<orgKey>-<projectKey>".
-func DefaultPrefix(orgKey, projectKey string) string { return orgKey + "-" + projectKey }
+// ValidateOrgPrefix checks the prefix of an org: the characters of a project
+// prefix, 1-23 of them, so that "<orgPrefix>-<projectKey>" with a 16-character
+// key still fits in a project prefix.
+func ValidateOrgPrefix(p string) error {
+	if len(p) > 23 || !prefixRe.MatchString(p) || strings.Contains(p, "--") {
+		return fmt.Errorf("org prefix %q must be 1-23 letters, digits or single '-' (not at the ends)", p)
+	}
+	return nil
+}
+
+// DefaultOrgPrefix is the org key in uppercase.
+func DefaultOrgPrefix(orgKey string) string { return strings.ToUpper(orgKey) }
+
+// DefaultPrefix is "<orgPrefix>-<projectKey>" with the project key in
+// uppercase. The org prefix keeps the case it was entered with.
+func DefaultPrefix(orgPrefix, projectKey string) string {
+	return orgPrefix + "-" + strings.ToUpper(projectKey)
+}
 
 // Errors returned by Split.
 var (

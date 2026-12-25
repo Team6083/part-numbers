@@ -44,14 +44,36 @@ const (
 	RoleAdmin  = "admin"
 )
 
+// Org statuses.
+const (
+	OrgActive   = "active"
+	OrgArchived = "archived"
+)
+
 // Org is a team. Version starts at 1 and increases by one on every write.
 type Org struct {
-	ID        string    `bson:"_id" json:"id"`
-	Key       string    `bson:"key" json:"key"`
-	Name      string    `bson:"name" json:"name"`
-	Version   int64     `bson:"version" json:"version"`
-	CreatedAt time.Time `bson:"createdAt" json:"createdAt"`
-	UpdatedAt time.Time `bson:"updatedAt" json:"updatedAt"`
+	ID   string `bson:"_id" json:"id"`
+	Key  string `bson:"key" json:"key"`
+	Name string `bson:"name" json:"name"`
+	// Prefix starts the default prefix of new projects. Orgs stored before
+	// the field existed have none; read it through the numbering default.
+	Prefix string `bson:"prefix,omitempty" json:"prefix"`
+	// ArchivedAt is set while the org is archived (read-only).
+	ArchivedAt *time.Time `bson:"archivedAt,omitempty" json:"archivedAt"`
+	Version    int64      `bson:"version" json:"version"`
+	CreatedAt  time.Time  `bson:"createdAt" json:"createdAt"`
+	UpdatedAt  time.Time  `bson:"updatedAt" json:"updatedAt"`
+}
+
+// Archived reports whether the org is archived.
+func (o *Org) Archived() bool { return o.ArchivedAt != nil }
+
+// Status is OrgActive or OrgArchived.
+func (o *Org) Status() string {
+	if o.Archived() {
+		return OrgArchived
+	}
+	return OrgActive
 }
 
 // Project belongs to an org.

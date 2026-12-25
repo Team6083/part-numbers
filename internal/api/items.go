@@ -113,7 +113,7 @@ func (a *App) itemAccess(r *http.Request, scope authz.Scope, allowAnonymous bool
 		}
 		return nil, nil, err
 	}
-	acc, err := a.ProjectAccessByID(r.Context(), p, it.ProjectID, scope)
+	acc, err := a.ProjectAccessByID(r.Context(), p, it.ProjectID, scope, isWrite(r))
 	if err != nil {
 		return nil, nil, err
 	}

@@ -15,12 +15,15 @@ info:
     * Organizations, projects, items, bindings and materials are versioned resources. Single
       reads, creates and updates return a strong `ETag` (for example `"3"`); every
       `PATCH`, `DELETE` and state-changing `POST` (`/obsolete`, `/restore`,
-      `/prefix`) must send `If-Match`. A missing header or `*` returns 428
+      `/prefix`, `/archive`, `/unarchive`) must send `If-Match`. A missing header or `*` returns 428
       `if_match_required`; a stale or weak tag returns 412 `version_conflict`; a
       malformed header returns 400 `invalid_request` with `details.fields[].field`
       set to `If-Match`. Lists carry a read-only `version` on every entry.
     * A modification that changes nothing is not written, does not bump the version
       and returns 200 with the unchanged `ETag` (the `If-Match` check still applies).
+    * Every write to an archived organization or anything in it returns 409
+      `org_archived`, after the permission checks and before `If-Match`; only
+      `/unarchive` makes it writable again.
     * Request bodies are limited to 1 MiB (413 `payload_too_large`). Unknown body
       fields and names with leading or trailing whitespace return 400.
     * Endpoints marked "anonymous read" also accept requests without a token when
@@ -78,7 +81,13 @@ paths:
       tags: [Organizations]
       operationId: listOrgs
       summary: List organizations visible to the caller
+      description: Includes archived organizations unless `status` says otherwise.
       parameters:
+        - name: status
+          in: query
+          required: false
+          description: Only organizations with this status.
+          schema: {$ref: "#/components/schemas/OrgStatus"}
         - {$ref: "#/components/parameters/Cursor"}
         - {$ref: "#/components/parameters/Limit"}
       responses:
@@ -151,7 +160,10 @@ paths:
     patch:
       tags: [Organizations]
       operationId: updateOrg
-      summary: Rename an organization (server admin)
+      summary: Change the name or prefix of an organization (server admin)
+      description: |
+        A new `prefix` applies to projects created afterwards; existing projects and
+        their part numbers do not change. The key cannot be changed.
       parameters:
         - {$ref: "#/components/parameters/IfMatch"}
       requestBody:
@@ -172,8 +184,68 @@ paths:
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/NotFound"}
         "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "409": {$ref: "#/components/responses/OrgArchived"}
         "412": {$ref: "#/components/responses/PreconditionFailed"}
         "413": {$ref: "#/components/responses/PayloadTooLarge"}
+        "428": {$ref: "#/components/responses/PreconditionRequired"}
+        "500": {$ref: "#/components/responses/InternalError"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
+  /orgs/{org}/archive:
+    parameters:
+      - {$ref: "#/components/parameters/OrgKey"}
+    post:
+      tags: [Organizations]
+      operationId: archiveOrg
+      summary: Archive an organization (server admin)
+      description: |
+        The organization, its projects, items, bindings and bills of materials become
+        read-only for everyone, server admins included: writes return 409
+        `org_archived`. Reads and part number lookups keep working. The key and all
+        prefixes stay reserved.
+      parameters:
+        - {$ref: "#/components/parameters/IfMatch"}
+      responses:
+        "200":
+          description: The organization (unchanged if it was already in that state).
+          headers:
+            ETag: {$ref: "#/components/headers/ETag"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Org"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "412": {$ref: "#/components/responses/PreconditionFailed"}
+        "428": {$ref: "#/components/responses/PreconditionRequired"}
+        "500": {$ref: "#/components/responses/InternalError"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
+  /orgs/{org}/unarchive:
+    parameters:
+      - {$ref: "#/components/parameters/OrgKey"}
+    post:
+      tags: [Organizations]
+      operationId: unarchiveOrg
+      summary: Unarchive an organization (server admin)
+      description: |
+        Makes the organization writable again. Roles and data are as they were.
+      parameters:
+        - {$ref: "#/components/parameters/IfMatch"}
+      responses:
+        "200":
+          description: The organization (unchanged if it was already in that state).
+          headers:
+            ETag: {$ref: "#/components/headers/ETag"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Org"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "412": {$ref: "#/components/responses/PreconditionFailed"}
         "428": {$ref: "#/components/responses/PreconditionRequired"}
         "500": {$ref: "#/components/responses/InternalError"}
         "503": {$ref: "#/components/responses/ServiceUnavailable"}
@@ -186,8 +258,8 @@ paths:
       summary: Create a project (org admin)
       description: |
         Also creates the top-level assembly, named after the project at creation
-        time. The prefix is always `<orgKey>-<projectKey>`; sending `prefix` returns
-        400. `scheme` defaults to `xxyy`, the only supported scheme.
+        time. The prefix is always `<orgPrefix>-<projectKey>` with the project key in
+        uppercase; sending `prefix` returns 400. `scheme` defaults to `xxyy`, the only supported scheme.
       requestBody:
         required: true
         content:
@@ -213,6 +285,7 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/ErrorResponse"}
               examples:
+                org_archived: {$ref: "#/components/examples/OrgArchivedExample"}
                 key_taken: {$ref: "#/components/examples/KeyTaken"}
                 prefix_taken: {$ref: "#/components/examples/PrefixTaken"}
         "413": {$ref: "#/components/responses/PayloadTooLarge"}
@@ -290,6 +363,7 @@ paths:
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/NotFound"}
         "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "409": {$ref: "#/components/responses/OrgArchived"}
         "412": {$ref: "#/components/responses/PreconditionFailed"}
         "413": {$ref: "#/components/responses/PayloadTooLarge"}
         "428": {$ref: "#/components/responses/PreconditionRequired"}
@@ -334,6 +408,7 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/ErrorResponse"}
               examples:
+                org_archived: {$ref: "#/components/examples/OrgArchivedExample"}
                 prefix_taken: {$ref: "#/components/examples/PrefixTaken"}
         "412": {$ref: "#/components/responses/PreconditionFailed"}
         "413": {$ref: "#/components/responses/PayloadTooLarge"}
@@ -394,6 +469,7 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/ErrorResponse"}
               examples:
+                org_archived: {$ref: "#/components/examples/OrgArchivedExample"}
                 numbers_exhausted: {$ref: "#/components/examples/NumbersExhausted"}
                 invalid_parent: {$ref: "#/components/examples/InvalidParent"}
         "412": {$ref: "#/components/responses/TreeConflict"}
@@ -504,6 +580,7 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/ErrorResponse"}
               examples:
+                org_archived: {$ref: "#/components/examples/OrgArchivedExample"}
                 invalid_parent: {$ref: "#/components/examples/InvalidParent"}
                 top_assembly_immutable: {$ref: "#/components/examples/TopAssemblyImmutable"}
                 bom_conflict: {$ref: "#/components/examples/BomConflict"}
@@ -541,6 +618,7 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/ErrorResponse"}
               examples:
+                org_archived: {$ref: "#/components/examples/OrgArchivedExample"}
                 has_active_children: {$ref: "#/components/examples/HasActiveChildren"}
                 top_assembly_immutable: {$ref: "#/components/examples/TopAssemblyImmutable"}
         "412": {$ref: "#/components/responses/TreeConflict"}
@@ -576,6 +654,7 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/ErrorResponse"}
               examples:
+                org_archived: {$ref: "#/components/examples/OrgArchivedExample"}
                 parent_obsolete: {$ref: "#/components/examples/ParentObsolete"}
         "412": {$ref: "#/components/responses/TreeConflict"}
         "428": {$ref: "#/components/responses/PreconditionRequired"}
@@ -698,6 +777,7 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/ErrorResponse"}
               examples:
+                org_archived: {$ref: "#/components/examples/OrgArchivedExample"}
                 outside_subtree: {$ref: "#/components/examples/OutsideSubtree"}
                 line_exists: {$ref: "#/components/examples/LineExists"}
                 custom_part_linked: {$ref: "#/components/examples/CustomPartLinked"}
@@ -736,6 +816,7 @@ paths:
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/NotFound"}
         "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "409": {$ref: "#/components/responses/OrgArchived"}
         "412": {$ref: "#/components/responses/TreeConflict"}
         "413": {$ref: "#/components/responses/PayloadTooLarge"}
         "428": {$ref: "#/components/responses/PreconditionRequired"}
@@ -754,6 +835,7 @@ paths:
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/NotFound"}
         "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "409": {$ref: "#/components/responses/OrgArchived"}
         "412": {$ref: "#/components/responses/TreeConflict"}
         "428": {$ref: "#/components/responses/PreconditionRequired"}
         "500": {$ref: "#/components/responses/InternalError"}
@@ -813,6 +895,7 @@ paths:
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/NotFound"}
         "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "409": {$ref: "#/components/responses/OrgArchived"}
         "412": {$ref: "#/components/responses/TreeConflict"}
         "413": {$ref: "#/components/responses/PayloadTooLarge"}
         "500": {$ref: "#/components/responses/InternalError"}
@@ -856,6 +939,7 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/ErrorResponse"}
               examples:
+                org_archived: {$ref: "#/components/examples/OrgArchivedExample"}
                 custom_part_linked: {$ref: "#/components/examples/CustomPartLinked"}
         "412": {$ref: "#/components/responses/TreeConflict"}
         "413": {$ref: "#/components/responses/PayloadTooLarge"}
@@ -926,6 +1010,7 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/ErrorResponse"}
               examples:
+                org_archived: {$ref: "#/components/examples/OrgArchivedExample"}
                 custom_part_linked: {$ref: "#/components/examples/CustomPartLinked"}
         "412": {$ref: "#/components/responses/TreeConflict"}
         "413": {$ref: "#/components/responses/PayloadTooLarge"}
@@ -956,6 +1041,7 @@ paths:
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/NotFound"}
         "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "409": {$ref: "#/components/responses/OrgArchived"}
         "500": {$ref: "#/components/responses/InternalError"}
         "503": {$ref: "#/components/responses/PartbookUnavailable"}
         "504": {$ref: "#/components/responses/PartbookTimeout"}
@@ -1157,6 +1243,7 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/ErrorResponse"}
               examples:
+                org_archived: {$ref: "#/components/examples/OrgArchivedExample"}
                 custom_part_linked: {$ref: "#/components/examples/CustomPartLinked"}
         "412": {$ref: "#/components/responses/TreeConflict"}
         "413": {$ref: "#/components/responses/PayloadTooLarge"}
@@ -1177,6 +1264,7 @@ paths:
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/NotFound"}
         "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "409": {$ref: "#/components/responses/OrgArchived"}
         "412": {$ref: "#/components/responses/TreeConflict"}
         "428": {$ref: "#/components/responses/PreconditionRequired"}
         "500": {$ref: "#/components/responses/InternalError"}
@@ -1262,6 +1350,7 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/ErrorResponse"}
               examples:
+                org_archived: {$ref: "#/components/examples/OrgArchivedExample"}
                 rule_exists: {$ref: "#/components/examples/RuleExists"}
         "412": {$ref: "#/components/responses/TreeConflict"}
         "413": {$ref: "#/components/responses/PayloadTooLarge"}
@@ -1298,6 +1387,7 @@ paths:
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/NotFound"}
         "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "409": {$ref: "#/components/responses/OrgArchived"}
         "412": {$ref: "#/components/responses/TreeConflict"}
         "413": {$ref: "#/components/responses/PayloadTooLarge"}
         "428": {$ref: "#/components/responses/PreconditionRequired"}
@@ -1317,6 +1407,7 @@ paths:
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/NotFound"}
         "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "409": {$ref: "#/components/responses/OrgArchived"}
         "412": {$ref: "#/components/responses/TreeConflict"}
         "428": {$ref: "#/components/responses/PreconditionRequired"}
         "500": {$ref: "#/components/responses/InternalError"}
@@ -1397,6 +1488,7 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/ErrorResponse"}
               examples:
+                org_archived: {$ref: "#/components/examples/OrgArchivedExample"}
                 release_blocked: {$ref: "#/components/examples/ReleaseBlocked"}
         "412": {$ref: "#/components/responses/TreeConflict"}
         "413": {$ref: "#/components/responses/PayloadTooLarge"}
@@ -1507,6 +1599,7 @@ paths:
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/NotFound"}
         "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "409": {$ref: "#/components/responses/OrgArchived"}
         "412": {$ref: "#/components/responses/PreconditionFailed"}
         "413": {$ref: "#/components/responses/PayloadTooLarge"}
         "428": {$ref: "#/components/responses/PreconditionRequired"}
@@ -1526,6 +1619,7 @@ paths:
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/NotFound"}
         "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "409": {$ref: "#/components/responses/OrgArchived"}
         "412": {$ref: "#/components/responses/PreconditionFailed"}
         "428": {$ref: "#/components/responses/PreconditionRequired"}
         "500": {$ref: "#/components/responses/InternalError"}
@@ -1610,6 +1704,7 @@ paths:
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/NotFound"}
         "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "409": {$ref: "#/components/responses/OrgArchived"}
         "412": {$ref: "#/components/responses/PreconditionFailed"}
         "413": {$ref: "#/components/responses/PayloadTooLarge"}
         "428": {$ref: "#/components/responses/PreconditionRequired"}
@@ -1629,6 +1724,7 @@ paths:
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/NotFound"}
         "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "409": {$ref: "#/components/responses/OrgArchived"}
         "412": {$ref: "#/components/responses/PreconditionFailed"}
         "428": {$ref: "#/components/responses/PreconditionRequired"}
         "500": {$ref: "#/components/responses/InternalError"}
@@ -1913,11 +2009,17 @@ components:
         allowed: {type: boolean, description: True when the token passes `ALLOWED_ROLES`.}
     Org:
       type: object
-      required: [id, key, name, version, createdAt, updatedAt]
+      required: [id, key, name, prefix, status, archivedAt, version, createdAt, updatedAt]
       properties:
         id: {type: string}
         key: {$ref: "#/components/schemas/Key"}
         name: {$ref: "#/components/schemas/Name"}
+        prefix: {$ref: "#/components/schemas/OrgPrefix"}
+        status: {$ref: "#/components/schemas/OrgStatus"}
+        archivedAt:
+          type: [string, "null"]
+          format: date-time
+          description: When the organization was archived; null while it is active.
         myRole:
           oneOf:
             - $ref: "#/components/schemas/Role"
@@ -1926,6 +2028,16 @@ components:
         version: {type: integer, readOnly: true, description: Resource version; the `ETag` is this number in quotes.}
         createdAt: {type: string, format: date-time}
         updatedAt: {type: string, format: date-time}
+    OrgStatus:
+      type: string
+      description: Everything in an `archived` organization is read-only.
+      enum: [active, archived]
+    OrgPrefix:
+      type: string
+      minLength: 1
+      maxLength: 23
+      pattern: "^[A-Za-z0-9]+(-[A-Za-z0-9]+)*$"
+      description: Start of the default prefix of new projects. Independent of the key; case is preserved.
     OrgCreate:
       type: object
       additionalProperties: false
@@ -1933,11 +2045,16 @@ components:
       properties:
         key: {$ref: "#/components/schemas/Key"}
         name: {$ref: "#/components/schemas/Name"}
+        prefix:
+          allOf:
+            - $ref: "#/components/schemas/OrgPrefix"
+          description: Defaults to the key in uppercase.
     OrgUpdate:
       type: object
       additionalProperties: false
       properties:
         name: {$ref: "#/components/schemas/Name"}
+        prefix: {$ref: "#/components/schemas/OrgPrefix"}
     OrgPage:
       type: object
       required: [items]
@@ -1948,17 +2065,18 @@ components:
         nextCursor: {type: string, description: Absent on the last page.}
     Project:
       type: object
-      required: [id, orgKey, orgName, key, name, visibility, prefix, previousPrefixes, scheme, myScopes, version, createdAt, updatedAt]
+      required: [id, orgKey, orgName, orgStatus, key, name, visibility, prefix, previousPrefixes, scheme, myScopes, version, createdAt, updatedAt]
       properties:
         id: {type: string}
         orgKey: {$ref: "#/components/schemas/Key"}
         orgName: {type: string}
+        orgStatus: {$ref: "#/components/schemas/OrgStatus"}
         key: {$ref: "#/components/schemas/Key"}
         name: {$ref: "#/components/schemas/Name"}
         visibility: {$ref: "#/components/schemas/Visibility"}
         prefix:
           type: string
-          description: Current prefix; `<orgKey>-<projectKey>` until a server admin changes it.
+          description: Current prefix; `<orgPrefix>-<projectKey>` as of creation (project key in uppercase) until a server admin changes it.
         previousPrefixes:
           type: array
           description: Retired prefixes, kept forever for this project.
@@ -1969,7 +2087,8 @@ components:
           description: |
             Every scope the caller holds on the project, the `numbering:*` scopes first, then the
             `bom:*` scopes. An editor has `["numbering:view", "numbering:edit", "bom:view", "bom:edit"]`;
-            anonymous callers get `["numbering:view", "bom:view"]`.
+            anonymous callers get `["numbering:view", "bom:view"]`. In an archived organization only
+            the view scopes are listed.
           items: {$ref: "#/components/schemas/Scope"}
         version: {type: integer, readOnly: true}
         createdAt: {type: string, format: date-time}
@@ -2702,7 +2821,8 @@ components:
             Business: `numbers_exhausted`, `invalid_parent`, `has_active_children`,
             `parent_obsolete`, `top_assembly_immutable`, `prefix_taken`, `key_taken`,
             `binding_exists`, `material_exists`, `outside_subtree`, `line_exists`,
-            `custom_part_linked`, `bom_conflict`, `rule_exists`, `release_blocked`.
+            `custom_part_linked`, `bom_conflict`, `rule_exists`, `release_blocked`,
+            `org_archived`.
         message: {type: string, description: English fallback text; never contains internal details.}
         details:
           type: object
@@ -2784,6 +2904,9 @@ components:
     PrefixTaken:
       summary: The prefix belongs to another project.
       value: {error: {code: prefix_taken, message: The prefix is already used by another project.}}
+    OrgArchivedExample:
+      summary: The organization is archived.
+      value: {error: {code: org_archived, message: The organization is archived; nothing in it can be changed.}}
     KeyTaken:
       summary: The key already exists.
       value: {error: {code: key_taken, message: The key is already in use.}}
@@ -2794,6 +2917,13 @@ components:
       summary: A material with this name already exists.
       value: {error: {code: material_exists, message: A material with this name already exists.}}
   responses:
+    OrgArchived:
+      description: "Business conflict, `org_archived`: the organization is archived and read-only."
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ErrorResponse"}
+          examples:
+            org_archived: {$ref: "#/components/examples/OrgArchivedExample"}
     MaterialExists:
       description: "Business conflict, `material_exists`: another material has this name, ignoring case."
       content:
