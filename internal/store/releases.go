@@ -46,8 +46,8 @@ type Totals struct {
 	Purchased []TotalsPurchased `bson:"purchased" json:"purchased"`
 }
 
-// BOMRelease is a read-only snapshot of a draft. It is never changed after it
-// is written.
+// BOMRelease is a snapshot of a draft. After it is written only Label changes,
+// which increases Version.
 type BOMRelease struct {
 	ID           string           `bson:"_id"`
 	ProjectID    string           `bson:"projectId"`

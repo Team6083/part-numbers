@@ -390,6 +390,15 @@ func TestBOMReleasePermissions(t *testing.T) {
 		w.code(w.do("GET", p, "", nil), 401, "unauthenticated")
 	}
 
+	rename := func(token string) *apitest.Resp {
+		return w.do("PATCH", list+"/1", token, m{"label": "x"}, apitest.IfMatch(`"1"`))
+	}
+	w.code(rename(viewer), 403, "forbidden")
+	w.code(rename(editor), 403, "forbidden")
+	w.code(rename(stranger), 404, "not_found")
+	w.code(rename(""), 401, "unauthenticated")
+	w.status(rename(admin), 200)
+
 	// A public project is readable anonymously, without who released.
 	pubTop := w.topID("6083", "pub")
 	pubAsm := str(w.mkItem("6083", "pub", "assembly", pubTop, "A")["id"])
@@ -399,7 +408,118 @@ func TestBOMReleasePermissions(t *testing.T) {
 	w.status(w.do("POST", pub, w.admin, m{}, apitest.IfMatch(`"1"`)), 201)
 	one := w.status(w.do("GET", pub+"/1", "", nil), 200).JSON(t)
 	items := w.status(w.do("GET", pub, "", nil), 200).JSON(t)["items"].([]any)
+	if one["version"] != float64(1) || items[0].(m)["version"] != float64(1) {
+		t.Fatalf("%v", one)
+	}
 	if one["releasedBy"] != nil || items[0].(m)["releasedBy"] != nil {
 		t.Fatalf("%v", one)
+	}
+}
+
+func TestBOMReleaseRename(t *testing.T) {
+	w, tr := newBOMWorld(t)
+	w.mkLine("6083", "23", tr.top, "item", tr.a100, 1)
+	_, tag := w.draft("6083", "23")
+	created := w.status(w.release(w.admin, tag, m{"label": "Regionals", "note": "first"}), 201)
+	if created.Header.Get("ETag") != `"1"` || created.JSON(t)["version"] != float64(1) {
+		t.Fatalf("%q %s", created.Header.Get("ETag"), created.Body)
+	}
+	draft, _ := w.draft("6083", "23")
+	one := releasesPath("6083", "23") + "/1"
+	get := func() *apitest.Resp {
+		t.Helper()
+		return w.status(w.do("GET", one, w.admin, nil), 200)
+	}
+	before := get().JSON(t)
+	patch := func(tag string, body any, opts ...apitest.CallOption) *apitest.Resp {
+		t.Helper()
+		if tag != "" {
+			opts = append(opts, apitest.IfMatch(tag))
+		} else {
+			opts = append(opts, apitest.InvalidRequest())
+		}
+		return w.do("PATCH", one, w.admin, body, opts...)
+	}
+
+	w.code(patch("", m{"label": "x"}), 428, "if_match_required")
+	w.code(patch(`"2"`, m{"label": "x"}), 412, "version_conflict")
+	w.code(patch(`W/"1"`, m{"label": "x"}), 412, "version_conflict")
+	fieldError(t, patch(`"1"`, m{"label": strings.Repeat("a", 101)}, apitest.InvalidRequest()), "label", "too_long")
+	fieldError(t, patch(`"1"`, m{"label": "x "}, apitest.InvalidRequest()), "label", "surrounding_whitespace")
+	fieldError(t, patch(`"1"`, m{"note": "x"}, apitest.InvalidRequest()), "note", "unknown_field")
+	for _, body := range []m{{}, {"label": nil}, {"label": "Regionals"}} {
+		r := w.status(patch(`"1"`, body), 200)
+		if r.Header.Get("ETag") != `"1"` || r.JSON(t)["version"] != float64(1) || r.JSON(t)["label"] != "Regionals" {
+			t.Fatalf("%v: %s", body, r.Body)
+		}
+	}
+	if len(w.auditLines("bom_release_rename")) != 0 {
+		t.Fatal("a refused or empty rename was audit logged")
+	}
+
+	r := w.status(patch(`"1"`, m{"label": "Championship"}), 200)
+	body := r.JSON(t)
+	if r.Header.Get("ETag") != `"2"` || body["version"] != float64(2) || body["label"] != "Championship" || body["note"] != "first" || body["snapshot"] != nil {
+		t.Fatalf("%q %s", r.Header.Get("ETag"), r.Body)
+	}
+	w.code(patch(`"1"`, m{"label": "late"}), 412, "version_conflict")
+	after := get()
+	got := after.JSON(t)
+	if after.Header.Get("ETag") != `"2"` || got["label"] != "Championship" || got["note"] != "first" ||
+		str(got["snapshot"]) != str(before["snapshot"]) || got["releasedAt"] != before["releasedAt"] {
+		t.Fatalf("%s", after.Body)
+	}
+	if len(w.auditLines("bom_release_rename", str(body["id"]), `"label"`, "Regionals", "Championship")) != 1 {
+		t.Fatal("no audit line")
+	}
+
+	r = w.status(patch(`"2"`, m{"label": ""}), 200)
+	if r.JSON(t)["label"] != "" || r.JSON(t)["version"] != float64(3) {
+		t.Fatalf("%s", r.Body)
+	}
+	list := w.status(w.do("GET", releasesPath("6083", "23"), w.admin, nil), 200).JSON(t)["items"].([]any)
+	if list[0].(m)["version"] != float64(3) || list[0].(m)["label"] != "" {
+		t.Fatalf("%v", list)
+	}
+	// Renaming leaves the draft alone.
+	w.wantDraftVersion("6083", "23", int(draft["version"].(float64)))
+
+	for _, no := range []string{"2", "0", "x"} {
+		w.code(w.do("PATCH", releasesPath("6083", "23")+"/"+no, w.admin, m{"label": "x"},
+			apitest.IfMatch(`"1"`), apitest.InvalidRequest()), 404, "not_found")
+	}
+}
+
+// Two renames with the same ETag: exactly one succeeds.
+func TestBOMConcurrentReleaseRenames(t *testing.T) {
+	w, tr := newBOMWorld(t)
+	w.mkLine("6083", "23", tr.top, "item", tr.a100, 1)
+	w.status(w.releaseNow(), 201)
+	for i := range 10 {
+		tag := fmt.Sprintf(`"%d"`, i+1)
+		var wg sync.WaitGroup
+		var status [2]int
+		var code [2]string
+		for j := range 2 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				status[j], code[j] = rawDo(w.env.Handler, "PATCH", releasesPath("6083", "23")+"/1", w.admin,
+					m{"label": fmt.Sprintf("round %d, %d", i, j)}, tag)
+			}()
+		}
+		wg.Wait()
+		won := 0
+		for j := range 2 {
+			switch {
+			case status[j] == 200:
+				won++
+			case status[j] != 412 || code[j] != "version_conflict":
+				t.Errorf("round %d: %d %s", i, status[j], code[j])
+			}
+		}
+		if won != 1 {
+			t.Fatalf("round %d: %d succeeded", i, won)
+		}
 	}
 }

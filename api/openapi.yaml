@@ -12,7 +12,7 @@ info:
     * Every endpoint lives under `/api/v1`. JSON fields and query parameters are
       camelCase; enum values are lower snake_case; times are RFC 3339 UTC.
     * Errors use the envelope `{"error": {"code", "message", "details"}}`.
-    * Organizations, projects, items, bindings and materials are versioned resources. Single
+    * Organizations, projects, items, bindings, materials and BOM releases are versioned resources. Single
       reads, creates and updates return a strong `ETag` (for example `"3"`); every
       `PATCH`, `DELETE` and state-changing `POST` (`/obsolete`, `/restore`,
       `/prefix`, `/archive`, `/unarchive`) must send `If-Match`. A missing header or `*` returns 428
@@ -1461,7 +1461,11 @@ paths:
         of them (the codes of `GET .../bom`). Things that do not block are listed in the
         release's `warnings`.
 
-        Releases are numbered 1, 2, 3 per project and cannot be changed or deleted.
+        Releases are numbered 1, 2, 3 per project and cannot be deleted. Only the `label`
+        can be changed afterwards (`PATCH`).
+
+        The request's `If-Match` is the draft `ETag`; the `ETag` of the 201 response is the
+        new release's, for renaming it.
       parameters:
         - {$ref: "#/components/parameters/IfMatch"}
       requestBody:
@@ -1471,9 +1475,10 @@ paths:
             schema: {$ref: "#/components/schemas/BomReleaseCreate"}
       responses:
         "201":
-          description: Released.
+          description: Released. The `ETag` is the release `version`, not the draft's.
           headers:
             Location: {$ref: "#/components/headers/Location"}
+            ETag: {$ref: "#/components/headers/ETag"}
           content:
             application/json:
               schema: {$ref: "#/components/schemas/BomRelease"}
@@ -1512,6 +1517,8 @@ paths:
       responses:
         "200":
           description: The release.
+          headers:
+            ETag: {$ref: "#/components/headers/ETag"}
           content:
             application/json:
               schema: {$ref: "#/components/schemas/BomRelease"}
@@ -1519,6 +1526,41 @@ paths:
         "403": {$ref: "#/components/responses/MissingRole"}
         "404": {$ref: "#/components/responses/NotFound"}
         "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "500": {$ref: "#/components/responses/InternalError"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
+    patch:
+      tags: [BOM]
+      operationId: updateBomRelease
+      summary: Rename a release (bom:release)
+      description: |
+        Only `label` can change; the note, the snapshot and everything else of a release
+        stay as released, and the draft is not touched. `If-Match` is the release `ETag`
+        (its `version`), not the draft's. A request that changes nothing returns 200 with
+        the unchanged `ETag`. A rename is audit logged (`bom_release_rename`).
+      parameters:
+        - {$ref: "#/components/parameters/IfMatch"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/BomReleaseUpdate"}
+      responses:
+        "200":
+          description: Renamed (or unchanged), without the snapshot.
+          headers:
+            ETag: {$ref: "#/components/headers/ETag"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/BomReleaseSummary"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "409": {$ref: "#/components/responses/OrgArchived"}
+        "412": {$ref: "#/components/responses/TreeConflict"}
+        "413": {$ref: "#/components/responses/PayloadTooLarge"}
+        "428": {$ref: "#/components/responses/PreconditionRequired"}
         "500": {$ref: "#/components/responses/InternalError"}
         "503": {$ref: "#/components/responses/ServiceUnavailable"}
   /orgs/{org}/bindings:
@@ -2611,6 +2653,14 @@ components:
       properties:
         label: {type: string, maxLength: 100, description: No surrounding whitespace.}
         note: {type: string, maxLength: 2000}
+    BomReleaseUpdate:
+      type: object
+      additionalProperties: false
+      properties:
+        label:
+          type: [string, "null"]
+          maxLength: 100
+          description: No surrounding whitespace. Empty clears the label; absent or `null` leaves it.
     BomReleaseWarning:
       type: object
       required: [code, ids]
@@ -2627,7 +2677,7 @@ components:
           items: {type: string}
     BomReleaseSummary:
       type: object
-      required: [id, releaseNo, label, note, draftVersion, warnings, releasedAt]
+      required: [id, releaseNo, label, note, draftVersion, warnings, releasedAt, version]
       properties:
         id: {type: string}
         releaseNo: {type: integer, minimum: 1}
@@ -2640,6 +2690,7 @@ components:
           items: {$ref: "#/components/schemas/BomReleaseWarning"}
         releasedBy: {$ref: "#/components/schemas/Actor"}
         releasedAt: {type: string, format: date-time}
+        version: {type: integer, minimum: 1, readOnly: true, description: Increases when the release is renamed.}
     BomReleasePage:
       type: object
       required: [items]
