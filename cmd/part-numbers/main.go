@@ -62,8 +62,8 @@ func run() error {
 		return err
 	}
 	users := auth.NewUsers(st)
-	if err := users.BackfillSearchNames(startCtx); err != nil {
-		return fmt.Errorf("backfill user search names: %w", err)
+	if err := users.RepairSearchNames(startCtx); err != nil {
+		return fmt.Errorf("repair user search names: %w", err)
 	}
 
 	m := metrics.New()

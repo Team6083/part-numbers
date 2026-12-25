@@ -181,7 +181,7 @@ type bindingView struct {
 
 // bindingViews builds binding views for one scope. scopeKey is "<org>" or
 // "<org>/<proj>". Subjects and actors are fetched in one query.
-func (a *App) bindingViews(ctx context.Context, scopeKey string, bs []store.Binding) ([]bindingView, error) {
+func (a *App) bindingViews(ctx context.Context, scopeKey string, bs []store.Binding) []bindingView {
 	var ids []string
 	for _, b := range bs {
 		ids = append(ids, b.CreatedBy.ID)
@@ -189,10 +189,7 @@ func (a *App) bindingViews(ctx context.Context, scopeKey string, bs []store.Bind
 			ids = append(ids, b.Subject)
 		}
 	}
-	users, err := a.usersByID(ctx, ids)
-	if err != nil {
-		return nil, err
-	}
+	users := a.usersByID(ctx, ids)
 	out := make([]bindingView, 0, len(bs))
 	for _, b := range bs {
 		disp := b.Subject
@@ -211,5 +208,5 @@ func (a *App) bindingViews(ctx context.Context, scopeKey string, bs []store.Bind
 			CreatedAt:      b.CreatedAt.UTC(), Version: b.Version,
 		})
 	}
-	return out, nil
+	return out
 }

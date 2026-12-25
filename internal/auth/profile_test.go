@@ -58,7 +58,7 @@ func TestNameProfileFromToken(t *testing.T) {
 	}
 }
 
-func TestBackfillSearchNames(t *testing.T) {
+func TestRepairSearchNames(t *testing.T) {
 	s := testutil.NewStore(t)
 	ctx := context.Background()
 	u := auth.NewUsers(s)
@@ -69,7 +69,7 @@ func TestBackfillSearchNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 2 {
-		if err := u.BackfillSearchNames(ctx); err != nil {
+		if err := u.RepairSearchNames(ctx); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -80,5 +80,51 @@ func TestBackfillSearchNames(t *testing.T) {
 	}
 	if got, _ := u.Get(ctx, "new"); !slices.Equal(got.SearchNames, []string{"new@example.com", "new user"}) {
 		t.Fatalf("%+v", got)
+	}
+}
+
+// An older version, running after a rollback, updates email and name only.
+func TestRepairSearchNamesAfterRollback(t *testing.T) {
+	s := testutil.NewStore(t)
+	ctx := context.Background()
+	u := auth.NewUsers(s)
+	for _, sub := range []string{"renamed", "moved", "same"} {
+		p := principal(sub, "Old "+sub, sub+"@old.io")
+		p.Profile = store.NameProfile{"name": p.Name, "nickname": "nick-" + sub}
+		if err := u.Touch(ctx, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for sub, set := range map[string]bson.M{
+		"renamed": {"name": "Fresh", "email": "fresh@new.io"},
+		"moved":   {"email": "moved@new.io"},
+	} {
+		if _, err := s.Users().UpdateOne(ctx, bson.M{"_id": sub}, bson.M{"$set": set}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 2 {
+		if err := u.RepairSearchNames(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for q, want := range map[string]string{
+		"fresh": "renamed", "fresh@new": "renamed", "old renamed": "", "renamed@old": "", "nick-renamed": "",
+		"moved@new": "moved", "moved@old": "", "nick-moved": "moved", "old same": "same", "nick-same": "same",
+	} {
+		us, err := u.Search(ctx, q, 0)
+		got := ""
+		for _, x := range us {
+			got += x.ID
+		}
+		if err != nil || got != want {
+			t.Errorf("%q: %v %q, want %q", q, err, got, want)
+		}
+	}
+	if got, _ := u.Get(ctx, "renamed"); got.Profile != nil {
+		t.Errorf("outdated profile kept: %v", got.Profile)
+	}
+	if got, _ := u.Get(ctx, "moved"); got.Profile["nickname"] != "nick-moved" {
+		t.Errorf("current profile dropped: %v", got.Profile)
 	}
 }

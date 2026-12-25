@@ -133,11 +133,12 @@ func (u *Users) Touch(ctx context.Context, p *Principal) error {
 	return nil
 }
 
-// BackfillSearchNames makes users stored before searchNames existed findable
-// without waiting for their next request. It is safe to call on every start.
-func (u *Users) BackfillSearchNames(ctx context.Context) error {
-	missing := bson.M{"searchNames": bson.M{"$exists": false}}
-	cur, err := u.coll.Find(ctx, missing)
+// RepairSearchNames recomputes the search names that do not match the rest of
+// the user: those stored before searchNames existed, and those of users an
+// older version of the service has updated since. It is safe to call on every
+// start.
+func (u *Users) RepairSearchNames(ctx context.Context) error {
+	cur, err := u.coll.Find(ctx, bson.M{})
 	if err != nil {
 		return err
 	}
@@ -146,9 +147,23 @@ func (u *Users) BackfillSearchNames(ctx context.Context) error {
 		return err
 	}
 	for _, x := range users {
-		// Still missing: the user may have signed in since the read.
-		if _, err := u.coll.UpdateOne(ctx, bson.M{"_id": x.ID, "searchNames": bson.M{"$exists": false}},
-			bson.M{"$set": bson.M{"searchNames": searchNames(x.Email, x.Name, x.Profile)}}); err != nil {
+		// Only what was read is replaced: the user may have signed in since.
+		filter := bson.M{"_id": x.ID, "email": x.Email, "name": x.Name, "searchNames": x.SearchNames}
+		set := bson.M{}
+		// An older version changes the name but not the profile. The new claims
+		// are unknown until the user's next request, so drop the old ones.
+		if n := x.Profile["name"]; n != "" && n != x.Name {
+			filter["profile.name"] = n
+			x.Profile = nil
+			set["profile"] = nil
+		}
+		if want := searchNames(x.Email, x.Name, x.Profile); !slices.Equal(want, x.SearchNames) {
+			set["searchNames"] = want
+		}
+		if len(set) == 0 {
+			continue
+		}
+		if _, err := u.coll.UpdateOne(ctx, filter, bson.M{"$set": set}); err != nil {
 			return err
 		}
 	}

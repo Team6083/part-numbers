@@ -35,8 +35,10 @@ func (us knownUsers) actorFor(p *auth.Principal, a store.Actor) *actorView {
 	return &v
 }
 
-// usersByID reads the names and profiles of users with a single query.
-func (a *App) usersByID(ctx context.Context, ids []string) (knownUsers, error) {
+// usersByID reads the names and profiles of users with a single query. A
+// failure is only logged and gives no users: responses fall back on the stored
+// names and ids, and the caller may already have committed a write.
+func (a *App) usersByID(ctx context.Context, ids []string) knownUsers {
 	seen := map[string]bool{"": true}
 	in := bson.A{}
 	for _, id := range ids {
@@ -46,27 +48,26 @@ func (a *App) usersByID(ctx context.Context, ids []string) (knownUsers, error) {
 		}
 	}
 	if len(in) == 0 {
-		return nil, nil
-	}
-	cur, err := a.Store.Users().Find(ctx, bson.M{"_id": bson.M{"$in": in}},
-		options.Find().SetProjection(bson.M{"name": 1, "profile": 1}))
-	if err != nil {
-		return nil, err
+		return nil
 	}
 	var us []store.User
-	if err := cur.All(ctx, &us); err != nil {
-		return nil, err
+	cur, err := a.Store.Users().Find(ctx, bson.M{"_id": bson.M{"$in": in}},
+		options.Find().SetProjection(bson.M{"name": 1, "profile": 1}))
+	if err == nil {
+		err = cur.All(ctx, &us)
+	}
+	if err != nil {
+		a.Logger.WarnContext(ctx, "reading user profiles failed", slog.String("error", err.Error()))
+		return nil
 	}
 	out := make(knownUsers, len(us))
 	for _, u := range us {
 		out[u.ID] = u
 	}
-	return out, nil
+	return out
 }
 
-// actorUsers reads the users behind actors for a response to p. A failure is
-// only logged: every actor has its stored name to fall back on, and the caller
-// may already have committed a write.
+// actorUsers reads the users behind actors for a response to p; see usersByID.
 func (a *App) actorUsers(ctx context.Context, p *auth.Principal, actors ...store.Actor) knownUsers {
 	if p.IsAnonymous() {
 		return nil
@@ -75,9 +76,5 @@ func (a *App) actorUsers(ctx context.Context, p *auth.Principal, actors ...store
 	for i := range actors {
 		ids[i] = actors[i].ID
 	}
-	us, err := a.usersByID(ctx, ids)
-	if err != nil {
-		a.Logger.WarnContext(ctx, "reading actor profiles failed", slog.String("error", err.Error()))
-	}
-	return us
+	return a.usersByID(ctx, ids)
 }

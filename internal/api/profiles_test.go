@@ -8,6 +8,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 
 	"github.com/team6083/part-numbers/internal/testutil"
+	"github.com/team6083/part-numbers/internal/testutil/apitest"
 )
 
 func nameClaims(name string, extra m) func(*testutil.Token) {
@@ -145,5 +146,31 @@ func TestSearchUsersByAnyName(t *testing.T) {
 		if len(items) == 1 && items[0].(m)["searchNames"] != nil {
 			t.Error("searchNames returned")
 		}
+	}
+}
+
+// A failing read of users must not turn a committed write into an error.
+func TestBindingWritesSurviveProfileReadFailure(t *testing.T) {
+	w := newWorld(t, nil)
+	w.createOrg("6083")
+	// A profile of the wrong type makes every read of this user fail.
+	if _, err := w.env.Store.Users().UpdateOne(t.Context(), bson.M{"_id": "root"}, bson.M{"$set": bson.M{"profile": 5}}); err != nil {
+		t.Fatal(err)
+	}
+	r := w.bind("/orgs/6083", "group", "/6083", "viewer")
+	id := str(r.JSON(t)["id"])
+	r = w.status(w.do("PATCH", "/orgs/6083/bindings/"+id, w.admin, m{"role": "editor"}, apitest.IfMatch(etag(r))), 200)
+	b := r.JSON(t)
+	if by := b["createdBy"].(m); b["role"] != "editor" || by["id"] != "root" || by["name"] == "" {
+		t.Fatalf("%s", r.Body)
+	}
+	wantProfile(t, "binding", b["createdBy"], "profile", nil)
+	for _, action := range []string{"binding_create", "binding_update"} {
+		if n := len(w.auditLines(`"`+action+`"`, id)); n != 1 {
+			t.Errorf("%d %s audit lines", n, action)
+		}
+	}
+	if !strings.Contains(w.env.Logs.String(), "reading user profiles failed") {
+		t.Error("the read did not fail, or the failure was not logged")
 	}
 }
