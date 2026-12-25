@@ -22,13 +22,15 @@ import (
 	"github.com/team6083/part-numbers/internal/store"
 )
 
-// Releases are written once: there is no route that changes or deletes one.
+// Only the label of a release can be changed afterwards; its note and snapshot
+// stay as written, and there is no route that deletes one.
 
 func init() {
 	register(func(mux *httpx.Mux, a *App) {
 		mux.HandleFunc("GET "+bomPath+"/releases", a.handle(a.listReleases))
 		mux.HandleFunc("POST "+bomPath+"/releases", a.handle(a.createRelease))
 		mux.HandleFunc("GET "+bomPath+"/releases/{releaseNo}", a.handle(a.getRelease))
+		mux.HandleFunc("PATCH "+bomPath+"/releases/{releaseNo}", a.handle(a.updateRelease))
 	})
 }
 
@@ -53,6 +55,7 @@ type releaseSummaryView struct {
 	Warnings     []store.ReleaseWarning `json:"warnings"`
 	ReleasedBy   *store.Actor           `json:"releasedBy,omitempty"`
 	ReleasedAt   time.Time              `json:"releasedAt"`
+	Version      int64                  `json:"version"`
 }
 
 type releaseView struct {
@@ -75,7 +78,7 @@ type snapshotRuleView struct {
 func newReleaseSummaryView(p *auth.Principal, rel *store.BOMRelease) releaseSummaryView {
 	v := releaseSummaryView{
 		ID: rel.ID, ReleaseNo: rel.ReleaseNo, Label: rel.Label, Note: rel.Note, DraftVersion: rel.DraftVersion,
-		Warnings: rel.Warnings, ReleasedAt: rel.ReleasedAt.UTC(),
+		Warnings: rel.Warnings, ReleasedAt: rel.ReleasedAt.UTC(), Version: rel.Version,
 	}
 	if !p.IsAnonymous() {
 		by := rel.ReleasedBy
@@ -169,7 +172,8 @@ func (a *App) createRelease(w http.ResponseWriter, r *http.Request) error {
 		},
 	})
 	w.Header().Set("Location", bomLocation(acc, "/releases/"+strconv.Itoa(rel.ReleaseNo)))
-	httpx.WriteJSON(w, http.StatusCreated, newReleaseView(acc.Principal, &rel))
+	// This ETag is the release's; the request's If-Match was the draft's.
+	writeVersioned(w, http.StatusCreated, rel.Version, newReleaseView(acc.Principal, &rel))
 	return nil
 }
 
@@ -414,17 +418,76 @@ func (a *App) getRelease(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	no, err := strconv.Atoi(r.PathValue("releaseNo"))
-	if err != nil || no < 1 {
-		return httpx.NotFound("Not found.")
-	}
-	var rel store.BOMRelease
-	if err := a.Store.BOMReleases().FindOne(r.Context(), bson.M{"projectId": acc.Project.ID, "releaseNo": no}).Decode(&rel); err != nil {
-		if isNoDocs(err) {
-			return httpx.NotFound("Not found.")
-		}
+	rel, err := a.loadRelease(r, acc.Project.ID)
+	if err != nil {
 		return err
 	}
-	httpx.WriteJSON(w, http.StatusOK, newReleaseView(acc.Principal, &rel))
+	writeVersioned(w, http.StatusOK, rel.Version, newReleaseView(acc.Principal, rel))
+	return nil
+}
+
+// loadRelease reads the release of the request's {releaseNo}; a number that is
+// not a positive integer or has no release is 404.
+func (a *App) loadRelease(r *http.Request, projectID string, opts ...options.Lister[options.FindOneOptions]) (*store.BOMRelease, error) {
+	no, err := strconv.Atoi(r.PathValue("releaseNo"))
+	if err != nil || no < 1 {
+		return nil, httpx.NotFound("Not found.")
+	}
+	var rel store.BOMRelease
+	if err := a.Store.BOMReleases().FindOne(r.Context(), bson.M{"projectId": projectID, "releaseNo": no}, opts...).Decode(&rel); err != nil {
+		if isNoDocs(err) {
+			return nil, httpx.NotFound("Not found.")
+		}
+		return nil, err
+	}
+	return &rel, nil
+}
+
+type releaseUpdate struct {
+	Label *string `json:"label"`
+}
+
+// updateRelease renames a release: If-Match is the release ETag. The snapshot
+// is neither read nor written, and the draft is not touched.
+func (a *App) updateRelease(w http.ResponseWriter, r *http.Request) error {
+	acc, err := a.ProjectAccess(r, authz.BOMRelease, false)
+	if err != nil {
+		return err
+	}
+	rel, err := a.loadRelease(r, acc.Project.ID, options.FindOne().SetProjection(bson.M{"snapshot": 0}))
+	if err != nil {
+		return err
+	}
+	if aerr := httpx.CheckIfMatch(r, rel.Version); aerr != nil {
+		return aerr
+	}
+	var in releaseUpdate
+	if aerr := httpx.DecodeJSON(w, r, &in); aerr != nil {
+		return aerr
+	}
+	var fe httpx.FieldErrors
+	if in.Label != nil {
+		fe.Add(httpx.CheckName("label", *in.Label, 0, maxReleaseLabel))
+	}
+	if aerr := fe.Err(); aerr != nil {
+		return aerr
+	}
+	if in.Label != nil && *in.Label != rel.Label {
+		ctx, old, t := r.Context(), rel.Label, now()
+		res, err := a.Store.BOMReleases().UpdateOne(ctx, bson.M{"_id": rel.ID, "version": rel.Version},
+			bson.M{"$set": bson.M{"label": *in.Label, "updatedAt": t}, "$inc": bson.M{"version": 1}})
+		if err != nil {
+			return err
+		}
+		if res.MatchedCount == 0 {
+			return httpx.VersionConflict()
+		}
+		rel.Label, rel.UpdatedAt, rel.Version = *in.Label, t, rel.Version+1
+		a.Audit.Log(ctx, audit.Entry{
+			Actor: acc.Principal.Sub, Action: "bom_release_rename", ObjectType: "bom_release", ObjectID: rel.ID,
+			Changes: []audit.Change{{Field: "label", From: old, To: rel.Label}},
+		})
+	}
+	writeVersioned(w, http.StatusOK, rel.Version, newReleaseSummaryView(acc.Principal, rel))
 	return nil
 }

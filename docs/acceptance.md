@@ -145,6 +145,10 @@ Tests are in `internal/api/bomreleases_test.go`.
 | Custom parts not linked, inactive and missing partbook parts do not block and are listed in `warnings` | `TestBOMReleaseIsFrozen`, `TestBOMReleasePartbook` |
 | The list is newest first with cursor pages and no snapshots; an unknown or non-integer `releaseNo` is 404 | `TestBOMReleaseIsFrozen` |
 | A release writes the audit log line `bom_release` | `TestBOMReleaseIsFrozen` |
+| `PATCH` changes or clears the `label` only; the note and snapshot stay, the draft version does not move, and `note` or other fields, or a label over 100 characters, return 400 | `TestBOMReleaseRename` |
+| Releases carry `version`, also for anonymous readers, and single reads and writes send it as `ETag`; renaming without `If-Match` is 428, with a stale tag 412, and a request that changes nothing keeps the version | `TestBOMReleaseRename`, `TestBOMReleasePermissions` |
+| Of two concurrent renames with the same `ETag` exactly one succeeds | `TestBOMConcurrentReleaseRenames` |
+| Renaming needs `bom:release` (editor 403, unknown release 404) and writes the audit log line `bom_release_rename` only when the label changes | `TestBOMReleaseRename` |
 | A viewer lists and reads releases but cannot release, nor can an editor (403); an admin releases; a `private` project is 404 to non-members; anonymous reads of a `public` project omit `releasedBy` | `TestBOMReleasePermissions` |
 
 ## Numbering schemes
