@@ -28,6 +28,8 @@ info:
       fields and names with leading or trailing whitespace return 400.
     * Endpoints marked "anonymous read" also accept requests without a token when
       the project is `public` and the server enables public projects.
+    * `GET /shared/bom-releases/{token}` never needs or reads a token: the share link
+      token in the path is the only credential, when the server enables share links.
   license:
     name: Apache-2.0
     identifier: Apache-2.0
@@ -1521,6 +1523,104 @@ paths:
         "405": {$ref: "#/components/responses/MethodNotAllowed"}
         "500": {$ref: "#/components/responses/InternalError"}
         "503": {$ref: "#/components/responses/ServiceUnavailable"}
+  /projects/{org}/{proj}/bom/releases/{releaseNo}/share-link:
+    parameters:
+      - {$ref: "#/components/parameters/OrgKey"}
+      - {$ref: "#/components/parameters/ProjKey"}
+      - {$ref: "#/components/parameters/ReleaseNo"}
+    get:
+      tags: [BOM]
+      operationId: getBomShareLink
+      summary: The share link of a release (bom:release)
+      description: |
+        404 when the release has no link or does not exist. Works also when share
+        links are disabled, and in an archived organization.
+      responses:
+        "200":
+          description: The link.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/BomShareLink"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "500": {$ref: "#/components/responses/InternalError"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
+    post:
+      tags: [BOM]
+      operationId: createBomShareLink
+      summary: Create the share link of a release (bom:release)
+      description: |
+        Anyone holding the token can read this one release with
+        `GET /shared/bom-releases/{token}`, also in a `private` project. A release has
+        at most one link; a second create returns 409 `share_link_exists`. A link
+        cannot be changed, only revoked; a link created afterwards has a new token.
+        When the server does not enable share links the answer is 400
+        `invalid_request`. No request body.
+      responses:
+        "201":
+          description: Created.
+          headers:
+            Location: {$ref: "#/components/headers/Location"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/BomShareLink"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "409":
+          description: Business conflict, `share_link_exists` or `org_archived`.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ErrorResponse"}
+              examples:
+                share_link_exists: {$ref: "#/components/examples/ShareLinkExists"}
+                org_archived: {$ref: "#/components/examples/OrgArchivedExample"}
+        "500": {$ref: "#/components/responses/InternalError"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
+    delete:
+      tags: [BOM]
+      operationId: deleteBomShareLink
+      summary: Revoke the share link of a release (bom:release)
+      description: The token stops working at once. Works also when share links are disabled.
+      responses:
+        "204": {description: Revoked.}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "409": {$ref: "#/components/responses/OrgArchived"}
+        "500": {$ref: "#/components/responses/InternalError"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
+  /shared/bom-releases/{token}:
+    parameters:
+      - {$ref: "#/components/parameters/ShareToken"}
+    get:
+      tags: [BOM]
+      operationId: getSharedBomRelease
+      summary: A release through its share link (public)
+      description: |
+        Needs no sign-in, and `Authorization` is ignored. `releasedBy` is omitted.
+        Unknown, malformed and revoked tokens, and every token while the server does
+        not enable share links, return the same 404.
+      security:
+        - {}
+      responses:
+        "200":
+          description: The release.
+          headers:
+            Cache-Control: {$ref: "#/components/headers/CacheControlNoStore"}
+            X-Robots-Tag: {$ref: "#/components/headers/XRobotsTag"}
+            Referrer-Policy: {$ref: "#/components/headers/ReferrerPolicy"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SharedBomRelease"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "500": {$ref: "#/components/responses/InternalError"}
   /orgs/{org}/bindings:
     parameters:
       - {$ref: "#/components/parameters/OrgKey"}
@@ -1857,6 +1957,15 @@ components:
     Location:
       description: URL of the created resource.
       schema: {type: string}
+    CacheControlNoStore:
+      description: The response must not be stored.
+      schema: {type: string, enum: [no-store]}
+    XRobotsTag:
+      description: Keeps the response out of search indexes.
+      schema: {type: string, enum: [noindex]}
+    ReferrerPolicy:
+      description: The URL, which holds the token, is not sent as a referrer.
+      schema: {type: string, enum: [no-referrer]}
     XRequestID:
       description: Request identifier, echoed from the request or generated.
       schema: {type: string}
@@ -1904,6 +2013,12 @@ components:
       in: path
       required: true
       schema: {type: integer, minimum: 1}
+    ShareToken:
+      name: token
+      in: path
+      required: true
+      description: The token of a share link. A value that is not one returns 404.
+      schema: {type: string}
     CustomPartId:
       name: customPartId
       in: path
@@ -2655,6 +2770,27 @@ components:
           required: [snapshot]
           properties:
             snapshot: {$ref: "#/components/schemas/BomSnapshot"}
+    BomShareLink:
+      type: object
+      required: [token, createdBy, createdAt]
+      properties:
+        token:
+          type: string
+          description: Secret that gives read access to the release.
+          examples: [3q2-7wN0c1kq8pV5mJ4rYb6tHfZsXaLdGeUiOoPnMwQvBk]
+        createdBy: {$ref: "#/components/schemas/Actor"}
+        createdAt: {type: string, format: date-time}
+    SharedBomRelease:
+      type: object
+      required: [orgName, projectKey, projectName, release]
+      properties:
+        orgName: {type: string}
+        projectKey: {type: string, description: "`<org>/<project>`.", examples: [6083/23]}
+        projectName: {type: string}
+        release:
+          description: The release as an anonymous caller sees it, without `releasedBy`.
+          allOf:
+            - {$ref: "#/components/schemas/BomRelease"}
     BomSnapshot:
       type: object
       description: Copies of everything the release was made of; later changes do not reach it.
@@ -2822,7 +2958,7 @@ components:
             `parent_obsolete`, `top_assembly_immutable`, `prefix_taken`, `key_taken`,
             `binding_exists`, `material_exists`, `outside_subtree`, `line_exists`,
             `custom_part_linked`, `bom_conflict`, `rule_exists`, `release_blocked`,
-            `org_archived`.
+            `org_archived`, `share_link_exists`.
         message: {type: string, description: English fallback text; never contains internal details.}
         details:
           type: object
@@ -2904,6 +3040,9 @@ components:
     PrefixTaken:
       summary: The prefix belongs to another project.
       value: {error: {code: prefix_taken, message: The prefix is already used by another project.}}
+    ShareLinkExists:
+      summary: The release already has a share link.
+      value: {error: {code: share_link_exists, message: The release already has a share link; revoke it to create a new one.}}
     OrgArchivedExample:
       summary: The organization is archived.
       value: {error: {code: org_archived, message: The organization is archived; nothing in it can be changed.}}

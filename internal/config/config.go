@@ -39,8 +39,10 @@ type Config struct {
 	AdminRoles   RoleList
 
 	PublicProjectsEnabled bool
-	PlatformMode          string
-	CORSAllowedOrigins    []string
+	// ShareLinksEnabled allows public links to single BOM releases.
+	ShareLinksEnabled  bool
+	PlatformMode       string
+	CORSAllowedOrigins []string
 }
 
 // MetricsEnabled reports whether the ops server should run.
@@ -142,6 +144,7 @@ func Load(getenv func(string) string) (*Config, error) {
 	}
 
 	c.PublicProjectsEnabled = l.boolean("PUBLIC_PROJECTS_ENABLED", false)
+	c.ShareLinksEnabled = l.boolean("SHARE_LINKS_ENABLED", false)
 	c.PlatformMode = l.str("PLATFORM_MODE", "standalone")
 	if c.PlatformMode != "standalone" {
 		l.fail("PLATFORM_MODE must be \"standalone\" (got %q); integrated mode is not supported yet", c.PlatformMode)
@@ -195,6 +198,7 @@ func (c *Config) Attrs() []slog.Attr {
 		slog.String("ALLOWED_ROLES", roles(c.AllowedRoles)),
 		slog.String("ADMIN_ROLES", c.AdminRoles.String()),
 		slog.Bool("PUBLIC_PROJECTS_ENABLED", c.PublicProjectsEnabled),
+		slog.Bool("SHARE_LINKS_ENABLED", c.ShareLinksEnabled),
 		slog.String("PLATFORM_MODE", c.PlatformMode),
 		slog.String("CORS_ALLOWED_ORIGINS", strings.Join(c.CORSAllowedOrigins, ",")),
 	}

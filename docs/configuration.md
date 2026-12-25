@@ -32,6 +32,7 @@ Formats:
 | `OIDC_SERVICE_CLIENT_SECRET` | none | when `PARTBOOK_BASE_URL` is set | string, secret | Its client secret. The `starting` log line prints only `set` or `unset`. |
 | `PARTBOOK_TIMEOUT` | `5s` | no | positive duration | Limit of each call to partbook, and of each call to the identity provider for the service token (discovery and token endpoint). A call that exceeds it returns 504 `upstream_timeout`. |
 | `PUBLIC_PROJECTS_ENABLED` | `false` | no | boolean | Allows `public` projects and anonymous reads of them. When false, setting a project to `public` returns 400 and existing `public` projects behave as `internal`. |
+| `SHARE_LINKS_ENABLED` | `false` | no | boolean | Allows public, view-only links to single BOM releases: anyone holding a link reads that release without signing in, also in `private` projects. Independent of `PUBLIC_PROJECTS_ENABLED`. When false, creating a link returns 400, existing links return 404 (they can still be read and revoked by project admins) and work again when it is turned back on. |
 | `PLATFORM_MODE` | `standalone` | no | `standalone` | Reserved for a future integrated mode. Any other value stops startup. |
 | `CORS_ALLOWED_ORIGINS` | unset (CORS off) | no | list of origins, each `https://host[:port]` style with no path | Exact-match allowed origins. Set only when the frontend is served from a different origin. |
 
