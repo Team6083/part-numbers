@@ -13,7 +13,7 @@ import (
 // Principal is an authenticated caller. Anonymous callers are represented by a
 // nil *Principal: every method is safe on nil and IsAnonymous reports true.
 // Authenticate never returns a non-nil Principal whose Allowed is false (it
-// returns an ErrMissingRole error instead).
+// returns an ErrMissingRole error instead, which carries the Principal).
 type Principal struct {
 	Sub   string
 	Name  string // token "name", else "preferred_username", else the sub
@@ -30,9 +30,8 @@ type Principal struct {
 	IsAdmin bool
 	// Allowed: ALLOWED_ROLES is unset, or the token matches it, or IsAdmin.
 	Allowed bool
-	// Roles are the token's roles that match ADMIN_ROLES or ALLOWED_ROLES
-	// (the "roles" field of GET /me), realm roles bare, client roles as
-	// "<client>:<role>".
+	// Roles are the token's roles that match ADMIN_ROLES or ALLOWED_ROLES,
+	// realm roles bare, client roles as "<client>:<role>".
 	Roles []string
 }
 

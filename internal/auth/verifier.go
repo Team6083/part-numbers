@@ -162,7 +162,7 @@ func (v *Verifier) Verify(ctx context.Context, raw string) (*Principal, error) {
 	p := NewPrincipal(v.cfg, std.Subject, name, claims.Email, groups, realm, client)
 	p.Profile = nameProfile(all)
 	if !p.Allowed {
-		return nil, &Error{Kind: ErrMissingRole, Reason: "no ALLOWED_ROLES role"}
+		return nil, &Error{Kind: ErrMissingRole, Reason: "no ALLOWED_ROLES role", Principal: p}
 	}
 	return p, nil
 }

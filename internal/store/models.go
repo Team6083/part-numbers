@@ -39,9 +39,11 @@ const (
 	SubjectClientRole = "client_role"
 	SubjectUser       = "user"
 
-	RoleViewer = "viewer"
-	RoleEditor = "editor"
-	RoleAdmin  = "admin"
+	// The keys of the built-in roles; authz defines what each one grants.
+	RoleViewer   = "viewer"
+	RoleEditor   = "editor"
+	RoleReviewer = "reviewer"
+	RoleAdmin    = "admin"
 )
 
 // Org statuses.
@@ -155,7 +157,7 @@ type Binding struct {
 	ScopeID     string    `bson:"scopeId" json:"scopeId"`
 	SubjectType string    `bson:"subjectType" json:"subjectType"`
 	Subject     string    `bson:"subject" json:"subject"`
-	Role        string    `bson:"role" json:"role"`
+	Roles       []string  `bson:"roles" json:"roles"`
 	CreatedBy   Actor     `bson:"createdBy" json:"createdBy"`
 	Version     int64     `bson:"version" json:"version"`
 	CreatedAt   time.Time `bson:"createdAt" json:"createdAt"`

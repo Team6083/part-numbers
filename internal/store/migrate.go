@@ -47,3 +47,21 @@ func (s *Store) MigrateReleaseNumbers(ctx context.Context) error {
 	}
 	return nil
 }
+
+// MigrateBindingRoles converts bindings that name a single role (role) to a
+// list of roles (roles). The version of a binding stays: what it grants does
+// not change. It changes only what is not converted yet, one document at a
+// time, so it is safe to call on every start, by several instances at once,
+// and after an interrupted run.
+func (s *Store) MigrateBindingRoles(ctx context.Context) error {
+	_, err := s.Bindings().UpdateMany(ctx,
+		bson.M{"role": bson.M{"$exists": true}},
+		mongo.Pipeline{
+			{{Key: "$set", Value: bson.M{"roles": bson.A{"$role"}}}},
+			{{Key: "$unset", Value: "role"}},
+		})
+	if err != nil {
+		return fmt.Errorf("convert bindings: %w", err)
+	}
+	return nil
+}

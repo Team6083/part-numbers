@@ -9,6 +9,10 @@ info:
 
     Conventions:
 
+    * A role is a set of scopes (`GET /roles`). A binding gives a subject a list of
+      roles, and a caller holds the union of the scopes of every role that applies.
+      "org admin" and "project admin" below mean a caller who holds the management
+      scopes there.
     * Every endpoint lives under `/api/v1`. JSON fields and query parameters are
       camelCase; enum values are lower snake_case; times are RFC 3339 UTC.
     * Errors use the envelope `{"error": {"code", "message", "details"}}`.
@@ -68,6 +72,9 @@ paths:
       tags: [Identity]
       operationId: getMe
       summary: Current user
+      description: |
+        Also answers a caller who does not pass `ALLOWED_ROLES`, with `allowed` false
+        and no roles.
       responses:
         "200":
           description: The caller.
@@ -78,6 +85,23 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Me"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "405": {$ref: "#/components/responses/MethodNotAllowed"}
+        "500": {$ref: "#/components/responses/InternalError"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
+  /roles:
+    get:
+      tags: [Identity]
+      operationId: listRoles
+      summary: List the roles
+      description: Every role with its scopes, in a fixed order. Not paginated.
+      responses:
+        "200":
+          description: The roles.
+          headers: *commonHeaders
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/RoleList"}
         "401": {$ref: "#/components/responses/Unauthenticated"}
         "403": {$ref: "#/components/responses/MissingRole"}
         "405": {$ref: "#/components/responses/MethodNotAllowed"}
@@ -149,7 +173,7 @@ paths:
       tags: [Organizations]
       operationId: getOrg
       summary: Get an organization
-      description: Visible to org viewers and to anyone who can see at least one project in the org.
+      description: Visible with `core:view` on the org, and to anyone who can see at least one project in it.
       responses:
         "200":
           description: The organization.
@@ -262,7 +286,7 @@ paths:
     post:
       tags: [Projects]
       operationId: createProject
-      summary: Create a project (org admin)
+      summary: Create a project (core:create_project on the org)
       description: |
         Also creates the top-level assembly, named after the project at creation
         time. The prefix is always `<orgPrefix>-<projectKey>` with the project key in
@@ -348,7 +372,7 @@ paths:
     patch:
       tags: [Projects]
       operationId: updateProject
-      summary: Update name or visibility (project admin)
+      summary: Update name or visibility (core:manage_settings)
       description: Sending `scheme` returns 400. Setting `visibility` to `public` while public projects are disabled returns 400.
       parameters:
         - {$ref: "#/components/parameters/IfMatch"}
@@ -1694,7 +1718,7 @@ paths:
     get:
       tags: [Bindings]
       operationId: listOrgBindings
-      summary: List org bindings (org admin)
+      summary: List org bindings (core:manage_members)
       parameters:
         - {$ref: "#/components/parameters/Cursor"}
         - {$ref: "#/components/parameters/Limit"}
@@ -1714,7 +1738,7 @@ paths:
     post:
       tags: [Bindings]
       operationId: createOrgBinding
-      summary: Create an org binding (org admin)
+      summary: Create an org binding (core:manage_members)
       requestBody:
         required: true
         content:
@@ -1745,7 +1769,7 @@ paths:
     patch:
       tags: [Bindings]
       operationId: updateOrgBinding
-      summary: Change the role of an org binding (org admin)
+      summary: Replace the roles of an org binding (core:manage_members)
       parameters:
         - {$ref: "#/components/parameters/IfMatch"}
       requestBody:
@@ -1775,7 +1799,7 @@ paths:
     delete:
       tags: [Bindings]
       operationId: deleteOrgBinding
-      summary: Delete an org binding (org admin)
+      summary: Delete an org binding (core:manage_members)
       parameters:
         - {$ref: "#/components/parameters/IfMatch"}
       responses:
@@ -1798,7 +1822,7 @@ paths:
     get:
       tags: [Bindings]
       operationId: listProjectBindings
-      summary: List project bindings (project admin)
+      summary: List project bindings (core:manage_members)
       parameters:
         - {$ref: "#/components/parameters/Cursor"}
         - {$ref: "#/components/parameters/Limit"}
@@ -1818,7 +1842,7 @@ paths:
     post:
       tags: [Bindings]
       operationId: createProjectBinding
-      summary: Create a project binding (project admin)
+      summary: Create a project binding (core:manage_members)
       requestBody:
         required: true
         content:
@@ -1850,7 +1874,7 @@ paths:
     patch:
       tags: [Bindings]
       operationId: updateProjectBinding
-      summary: Change the role of a project binding (project admin)
+      summary: Replace the roles of a project binding (core:manage_members)
       parameters:
         - {$ref: "#/components/parameters/IfMatch"}
       requestBody:
@@ -1880,7 +1904,7 @@ paths:
     delete:
       tags: [Bindings]
       operationId: deleteProjectBinding
-      summary: Delete a project binding (project admin)
+      summary: Delete a project binding (core:manage_members)
       parameters:
         - {$ref: "#/components/parameters/IfMatch"}
       responses:
@@ -1985,7 +2009,7 @@ paths:
     get:
       tags: [Users]
       operationId: searchUsers
-      summary: Search users to bind (admin of any org or project)
+      summary: Search users to bind (core:manage_members on any org or project)
       description: Case-insensitive prefix search on email, name, nickname, given name, family name, and family name directly followed by given name. Not paginated; at most 20 results.
       parameters:
         - name: query
@@ -2158,15 +2182,38 @@ components:
       minLength: 1
       maxLength: 100
       description: Display name. Leading or trailing whitespace is rejected.
-    Role:
+    RoleKey:
       type: string
-      enum: [viewer, editor, admin]
+      enum: [viewer, editor, reviewer, admin]
+    Role:
+      type: object
+      required: [key, name, builtIn, scopes]
+      properties:
+        key: {type: string}
+        name: {type: string}
+        builtIn: {type: boolean}
+        scopes:
+          type: array
+          description: What the role grants. `core:create_project` counts only when the role is bound on an organization.
+          items: {$ref: "#/components/schemas/Scope"}
+    RoleList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/Role"}
+    BindingRoles:
+      type: array
+      minItems: 1
+      uniqueItems: true
+      items: {$ref: "#/components/schemas/RoleKey"}
     Visibility:
       type: string
       enum: [private, internal, public]
     Scope:
       type: string
-      enum: ["numbering:view", "numbering:edit", "numbering:admin", "bom:view", "bom:edit", "bom:release"]
+      enum: ["numbering:view", "numbering:edit", "numbering:order", "numbering:admin", "bom:view", "bom:edit", "bom:release", "core:view", "core:manage_members", "core:manage_settings", "core:create_project"]
     ItemType:
       type: string
       description: "`multibody` is a multi-instance part, the source that parts can be generated from."
@@ -2205,13 +2252,19 @@ components:
         email: {type: string, description: May be empty.}
         roles:
           type: array
-          description: Token roles that match `ADMIN_ROLES` or `ALLOWED_ROLES` (`client:role` for client roles).
+          description: |
+            Keys of the roles the caller has through any organization or project binding;
+            `["admin"]` for a server admin, empty when `allowed` is false.
           items: {type: string}
         isAdmin: {type: boolean, description: True when the token matches `ADMIN_ROLES`.}
         allowed: {type: boolean, description: True when the token passes `ALLOWED_ROLES`.}
+        profile:
+          allOf:
+            - $ref: "#/components/schemas/NameProfile"
+          description: The name claims of the token; omitted when it has none.
     Org:
       type: object
-      required: [id, key, name, prefix, status, archivedAt, version, createdAt, updatedAt]
+      required: [id, key, name, prefix, status, archivedAt, myRoles, myScopes, version, createdAt, updatedAt]
       properties:
         id: {type: string}
         key: {$ref: "#/components/schemas/Key"}
@@ -2222,11 +2275,19 @@ components:
           type: [string, "null"]
           format: date-time
           description: When the organization was archived; null while it is active.
-        myRole:
-          oneOf:
-            - $ref: "#/components/schemas/Role"
-            - type: "null"
-          description: The caller's role on the org through org bindings and server admin; null when the org is visible only through a project.
+        myRoles:
+          type: array
+          description: |
+            Keys of the roles the caller has through bindings on this organization;
+            `["admin"]` for a server admin, empty when the organization is visible only
+            through a project.
+          items: {type: string}
+        myScopes:
+          type: array
+          description: |
+            What `myRoles` grant on the organization. In an archived organization only
+            the view scopes are listed.
+          items: {$ref: "#/components/schemas/Scope"}
         version: {type: integer, readOnly: true, description: Resource version; the `ETag` is this number in quotes.}
         createdAt: {type: string, format: date-time}
         updatedAt: {type: string, format: date-time}
@@ -2287,10 +2348,10 @@ components:
         myScopes:
           type: array
           description: |
-            Every scope the caller holds on the project, the `numbering:*` scopes first, then the
-            `bom:*` scopes. An editor has `["numbering:view", "numbering:edit", "bom:view", "bom:edit"]`;
+            Every scope the caller holds on the project: the `numbering:*` scopes first, then the
+            `bom:*` and the `core:*` scopes. A viewer has `["numbering:view", "bom:view", "core:view"]`;
             anonymous callers get `["numbering:view", "bom:view"]`. In an archived organization only
-            the view scopes are listed.
+            the view scopes are listed. `core:create_project` is never listed here.
           items: {$ref: "#/components/schemas/Scope"}
         version: {type: integer, readOnly: true}
         createdAt: {type: string, format: date-time}
@@ -3051,7 +3112,7 @@ components:
       enum: [group, realm_role, client_role, user]
     Binding:
       type: object
-      required: [id, scopeType, scopeKey, subjectType, subject, subjectDisplay, role, createdBy, createdAt, version]
+      required: [id, scopeType, scopeKey, subjectType, subject, subjectDisplay, roles, createdBy, createdAt, version]
       properties:
         id: {type: string}
         scopeType: {type: string, enum: [org, project]}
@@ -3065,26 +3126,33 @@ components:
           allOf:
             - $ref: "#/components/schemas/NameProfile"
           description: Current name claims of the user; only for `user` bindings.
-        role: {$ref: "#/components/schemas/Role"}
+        roles:
+          type: array
+          description: Role keys, in the order of `GET /roles`.
+          items: {type: string}
         createdBy: {$ref: "#/components/schemas/Actor"}
         createdAt: {type: string, format: date-time}
         version: {type: integer, readOnly: true}
     BindingCreate:
       type: object
       additionalProperties: false
-      required: [subjectType, subject, role]
+      required: [subjectType, subject, roles]
       properties:
         subjectType: {$ref: "#/components/schemas/BindingSubjectType"}
         subject:
           type: string
           minLength: 1
           description: A `group` subject must start with `/`; a `user` subject must be the `sub` of a user who has signed in before.
-        role: {$ref: "#/components/schemas/Role"}
+        roles: {$ref: "#/components/schemas/BindingRoles"}
     BindingUpdate:
       type: object
       additionalProperties: false
+      required: [roles]
       properties:
-        role: {$ref: "#/components/schemas/Role"}
+        roles:
+          allOf:
+            - $ref: "#/components/schemas/BindingRoles"
+          description: Replaces the whole list.
     BindingPage:
       type: object
       required: [items]
@@ -3226,7 +3294,7 @@ components:
       value: {error: {code: key_taken, message: The key is already in use.}}
     BindingExistsExample:
       summary: A binding for this subject already exists in the scope.
-      value: {error: {code: binding_exists, message: A binding for this subject already exists; use PATCH to change the role.}}
+      value: {error: {code: binding_exists, message: A binding for this subject already exists; use PATCH to change its roles.}}
     MaterialExistsExample:
       summary: A material with this name already exists.
       value: {error: {code: material_exists, message: A material with this name already exists.}}
@@ -3293,7 +3361,7 @@ components:
           schema: {$ref: "#/components/schemas/ErrorResponse"}
           example: {error: {code: method_not_allowed, message: Method not allowed.}}
     BindingExists:
-      description: "Business conflict, `binding_exists`: use PATCH to change the role."
+      description: "Business conflict, `binding_exists`: use PATCH to change its roles."
       content:
         application/json:
           schema: {$ref: "#/components/schemas/ErrorResponse"}

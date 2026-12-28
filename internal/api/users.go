@@ -29,7 +29,7 @@ func (a *App) searchUsers(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if err := a.RequireAdminAnywhere(r.Context(), p); err != nil {
+	if err := a.RequireMemberManagerAnywhere(r.Context(), p); err != nil {
 		return err
 	}
 	page, aerr := httpx.ParsePage(r, auth.MaxSearchResults)

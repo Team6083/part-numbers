@@ -150,6 +150,26 @@ func TestShareLinkManagement(t *testing.T) {
 	w.noToken(token, second)
 }
 
+// Sharing goes with releasing: a reviewer may make a release of a private
+// project public, take that back, and see a link someone else made.
+func TestReviewerSharesPrivateRelease(t *testing.T) {
+	w := newShareWorld(t, sharingOn())
+	rev := w.signIn("rev")
+	w.bind("/projects/6083/23", "user", "rev", "reviewer")
+	link := shareLinkPath("6083", "23", "1")
+
+	r := w.status(w.do("POST", link, rev, nil), 201)
+	shared := sharedPath(str(r.JSON(t)["token"]))
+	w.status(w.do("GET", shared, "", nil), 200)
+	w.status(w.do("DELETE", link, rev, nil, apitest.IfMatch(etag(r))), 204)
+	w.code(w.do("GET", shared, "", nil), 404, "not_found")
+
+	token := w.share("1")
+	if got := w.status(w.do("GET", link, rev, nil), 200).JSON(t); got["token"] != token {
+		t.Fatalf("%v", got)
+	}
+}
+
 func TestShareLinkPublicRead(t *testing.T) {
 	w := newShareWorld(t, sharingOn())
 	_, tag := w.draft("6083", "23")

@@ -38,7 +38,7 @@ func TestActorProfiles(t *testing.T) {
 	_, tag := w.draft("6083", "23")
 	w.status(w.release(lin, tag, m{}), 201)
 	link := w.status(w.do("POST", shareLinkPath("6083", "23", "2"), lin, nil), 201)
-	w.status(w.do("POST", "/orgs/6083/bindings", lin, m{"subjectType": "group", "subject": "/x", "role": "viewer"}), 201)
+	w.status(w.do("POST", "/orgs/6083/bindings", lin, m{"subjectType": "group", "subject": "/x", "roles": []string{"viewer"}}), 201)
 
 	check := func(name string, profile m) {
 		t.Helper()
@@ -159,9 +159,9 @@ func TestBindingWritesSurviveProfileReadFailure(t *testing.T) {
 	}
 	r := w.bind("/orgs/6083", "group", "/6083", "viewer")
 	id := str(r.JSON(t)["id"])
-	r = w.status(w.do("PATCH", "/orgs/6083/bindings/"+id, w.admin, m{"role": "editor"}, apitest.IfMatch(etag(r))), 200)
+	r = w.status(w.do("PATCH", "/orgs/6083/bindings/"+id, w.admin, m{"roles": []string{"editor"}}, apitest.IfMatch(etag(r))), 200)
 	b := r.JSON(t)
-	if by := b["createdBy"].(m); b["role"] != "editor" || by["id"] != "root" || by["name"] == "" {
+	if by := b["createdBy"].(m); str(b["roles"]) != "[editor]" || by["id"] != "root" || by["name"] == "" {
 		t.Fatalf("%s", r.Body)
 	}
 	wantProfile(t, "binding", b["createdBy"], "profile", nil)

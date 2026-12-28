@@ -2,6 +2,7 @@ package authz
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -103,82 +104,100 @@ func (l *Local) matching(ctx context.Context, p *auth.Principal, extra bson.M) (
 	return out, nil
 }
 
-func (l *Local) ProjectRole(ctx context.Context, p *auth.Principal, pr *store.Project) (string, error) {
-	if p != nil && !p.Allowed {
-		return "", nil
-	}
-	if p != nil && p.IsAdmin {
-		return store.RoleAdmin, nil
-	}
-	role := l.visibilityRole(p, pr)
-	if p == nil {
-		return role, nil
-	}
-	bs, err := l.matching(ctx, p, bson.M{"$and": bson.A{
-		bson.M{"$or": bson.A{
-			bson.M{"scopeType": store.ScopeOrg, "scopeId": pr.OrgID},
-			bson.M{"scopeType": store.ScopeProject, "scopeId": pr.ID},
-		}},
-	}})
-	if err != nil {
-		return "", err
-	}
+// roleKeys collects the role keys of bindings.
+func roleKeys(bs []store.Binding) []string {
+	var out []string
 	for _, b := range bs {
-		role = MaxRole(role, b.Role)
+		out = append(out, b.Roles...)
 	}
-	return role, nil
-}
-
-func (l *Local) OrgRole(ctx context.Context, p *auth.Principal, orgID string) (string, error) {
-	if !usable(p) {
-		return "", nil
-	}
-	if p.IsAdmin {
-		return store.RoleAdmin, nil
-	}
-	bs, err := l.matching(ctx, p, bson.M{"scopeType": store.ScopeOrg, "scopeId": orgID})
-	if err != nil {
-		return "", err
-	}
-	role := ""
-	for _, b := range bs {
-		role = MaxRole(role, b.Role)
-	}
-	return role, nil
-}
-
-func (l *Local) Permitted(ctx context.Context, p *auth.Principal, pr *store.Project, scope Scope) (bool, error) {
-	role, err := l.ProjectRole(ctx, p, pr)
-	if err != nil {
-		return false, err
-	}
-	return RoleHasScope(role, scope), nil
+	return out
 }
 
 func (l *Local) MyScopes(ctx context.Context, p *auth.Principal, pr *store.Project) ([]Scope, error) {
-	role, err := l.ProjectRole(ctx, p, pr)
+	if p != nil && !p.Allowed {
+		return nil, nil
+	}
+	var keys []string
+	switch {
+	case p != nil && p.IsAdmin:
+		keys = []string{store.RoleAdmin}
+	default:
+		if role := l.visibilityRole(p, pr); role != "" {
+			keys = []string{role}
+		}
+		if p == nil {
+			break
+		}
+		bs, err := l.matching(ctx, p, bson.M{"$and": bson.A{
+			bson.M{"$or": bson.A{
+				bson.M{"scopeType": store.ScopeOrg, "scopeId": pr.OrgID},
+				bson.M{"scopeType": store.ScopeProject, "scopeId": pr.ID},
+			}},
+		}})
+		if err != nil {
+			return nil, err
+		}
+		keys = append(keys, roleKeys(bs)...)
+	}
+	// Projects are not created inside a project, and an anonymous caller only
+	// reads part numbers and BOMs.
+	return slices.DeleteFunc(ScopesOf(keys...), func(s Scope) bool {
+		return s == CoreCreateProject || (p == nil && s == CoreView)
+	}), nil
+}
+
+func (l *Local) Permitted(ctx context.Context, p *auth.Principal, pr *store.Project, scope Scope) (bool, error) {
+	scopes, err := l.MyScopes(ctx, p, pr)
+	if err != nil {
+		return false, err
+	}
+	return slices.Contains(scopes, scope), nil
+}
+
+func (l *Local) OrgGrant(ctx context.Context, p *auth.Principal, orgID string) (Grant, error) {
+	if !usable(p) {
+		return Grant{Roles: []string{}}, nil
+	}
+	keys := []string{store.RoleAdmin}
+	if !p.IsAdmin {
+		bs, err := l.matching(ctx, p, bson.M{"scopeType": store.ScopeOrg, "scopeId": orgID})
+		if err != nil {
+			return Grant{}, err
+		}
+		keys = roleKeys(bs)
+	}
+	return Grant{Roles: RoleKeys(keys), Scopes: ScopesOf(keys...)}, nil
+}
+
+func (l *Local) RolesAnywhere(ctx context.Context, p *auth.Principal) ([]string, error) {
+	if p == nil {
+		return []string{}, nil
+	}
+	if p.IsAdmin {
+		return []string{store.RoleAdmin}, nil
+	}
+	if !p.Allowed {
+		return []string{}, nil
+	}
+	bs, err := l.matching(ctx, p, nil)
 	if err != nil {
 		return nil, err
 	}
-	return ScopesForRole(role), nil
+	return RoleKeys(roleKeys(bs)), nil
 }
 
-func (l *Local) IsAdminAnywhere(ctx context.Context, p *auth.Principal) (bool, error) {
+func (l *Local) CanManageMembersAnywhere(ctx context.Context, p *auth.Principal) (bool, error) {
 	if !usable(p) {
 		return false, nil
 	}
 	if p.IsAdmin {
 		return true, nil
 	}
-	filter := bson.M{"$or": subjectClauses(p), "role": store.RoleAdmin}
-	err := l.s.Bindings().FindOne(ctx, filter, options.FindOne().SetProjection(bson.M{"_id": 1})).Err()
-	if err == nil {
-		return true, nil
+	bs, err := l.matching(ctx, p, nil)
+	if err != nil {
+		return false, err
 	}
-	if isNoDocs(err) {
-		return false, nil
-	}
-	return false, err
+	return slices.Contains(ScopesOf(roleKeys(bs)...), CoreManageMembers), nil
 }
 
 // HasScopeAnywhere looks at bindings only: visibility grants no more than
@@ -196,7 +215,7 @@ func (l *Local) HasScopeAnywhere(ctx context.Context, p *auth.Principal, scope S
 	}
 	var orgs []string
 	for _, b := range bs {
-		if !RoleHasScope(b.Role, scope) {
+		if !slices.Contains(ScopesOf(b.Roles...), scope) {
 			continue
 		}
 		if b.ScopeType == store.ScopeProject {
@@ -207,7 +226,7 @@ func (l *Local) HasScopeAnywhere(ctx context.Context, p *auth.Principal, scope S
 	if len(orgs) == 0 {
 		return false, nil
 	}
-	// An org role counts only if the org has a project.
+	// An org binding counts only if the org has a project.
 	n, err := l.s.Projects().CountDocuments(ctx, bson.M{"orgId": bson.M{"$in": orgs}}, options.Count().SetLimit(1))
 	if err != nil {
 		return false, err
@@ -246,7 +265,7 @@ func (l *Local) ProjectFilter(ctx context.Context, p *auth.Principal) (bson.M, e
 		}
 		orgs, projs := bson.A{}, bson.A{}
 		for _, b := range bs {
-			if RoleRank(b.Role) == 0 {
+			if !slices.Contains(ScopesOf(b.Roles...), NumberingView) {
 				continue
 			}
 			if b.ScopeType == store.ScopeOrg {
@@ -282,7 +301,7 @@ func (l *Local) OrgFilter(ctx context.Context, p *auth.Principal) (bson.M, error
 	}
 	var projIDs bson.A
 	for _, b := range bs {
-		if RoleRank(b.Role) == 0 {
+		if !slices.Contains(ScopesOf(b.Roles...), CoreView) {
 			continue
 		}
 		if b.ScopeType == store.ScopeOrg {

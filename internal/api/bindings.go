@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -45,7 +46,7 @@ type bindingScope struct {
 type scopeResolver func(r *http.Request) (*bindingScope, error)
 
 func (a *App) orgScope(r *http.Request) (*bindingScope, error) {
-	acc, err := a.OrgAccess(r, OrgAdmin)
+	acc, err := a.OrgAccess(r, OrgManageMembers)
 	if err != nil {
 		return nil, err
 	}
@@ -59,7 +60,7 @@ func (a *App) orgScope(r *http.Request) (*bindingScope, error) {
 }
 
 func (a *App) projectScope(r *http.Request) (*bindingScope, error) {
-	acc, err := a.ProjectAccess(r, authz.NumberingAdmin, false)
+	acc, err := a.ProjectAccess(r, authz.CoreManageMembers, false)
 	if err != nil {
 		return nil, err
 	}
@@ -91,21 +92,25 @@ func (a *App) listBindings(resolve scopeResolver) handler {
 }
 
 type bindingCreate struct {
-	SubjectType string `json:"subjectType"`
-	Subject     string `json:"subject"`
-	Role        string `json:"role"`
+	SubjectType string   `json:"subjectType"`
+	Subject     string   `json:"subject"`
+	Roles       []string `json:"roles"`
 }
 
-func validRole(r string) bool {
-	return r == store.RoleViewer || r == store.RoleEditor || r == store.RoleAdmin
-}
-
-func roleError(role string) *httpx.FieldError {
-	if role == "" {
-		return &httpx.FieldError{Field: "role", Code: httpx.FieldRequired, Message: "Field is required."}
+// rolesError validates the roles of a binding: at least one, all known, none
+// twice.
+func rolesError(keys []string) *httpx.FieldError {
+	if len(keys) == 0 {
+		return &httpx.FieldError{Field: "roles", Code: httpx.FieldRequired, Message: "At least one role is required."}
 	}
-	if !validRole(role) {
-		return &httpx.FieldError{Field: "role", Code: httpx.FieldInvalid, Message: "Must be viewer, editor or admin."}
+	// RoleKeys drops unknown and repeated keys.
+	if len(authz.RoleKeys(keys)) != len(keys) {
+		var all []string
+		for _, r := range authz.Roles() {
+			all = append(all, r.Key)
+		}
+		return &httpx.FieldError{Field: "roles", Code: httpx.FieldInvalid,
+			Message: "Each role must be one of " + strings.Join(all, ", ") + ", and listed once."}
 	}
 	return nil
 }
@@ -160,17 +165,17 @@ func (a *App) createBinding(resolve scopeResolver) handler {
 			return err
 		}
 		fe.Add(sfe)
-		fe.Add(roleError(in.Role))
+		fe.Add(rolesError(in.Roles))
 		if aerr := fe.Err(); aerr != nil {
 			return aerr
 		}
 		b := store.Binding{
 			ID: store.NewID(), ScopeType: sc.Type, ScopeID: sc.ID, SubjectType: in.SubjectType, Subject: in.Subject,
-			Role: in.Role, CreatedBy: actorOf(sc.Principal), Version: 1, CreatedAt: now(),
+			Roles: authz.RoleKeys(in.Roles), CreatedBy: actorOf(sc.Principal), Version: 1, CreatedAt: now(),
 		}
 		if _, err := a.Store.Bindings().InsertOne(r.Context(), &b); err != nil {
 			return mapDup(err, map[string]*httpx.APIError{"scope_subject_unique": httpx.Conflict("binding_exists",
-				"A binding for this subject already exists; use PATCH to change the role.")})
+				"A binding for this subject already exists; use PATCH to change its roles.")})
 		}
 		views := a.bindingViews(r.Context(), sc.Key, []store.Binding{b})
 		a.Audit.Log(r.Context(), audit.Entry{
@@ -179,7 +184,7 @@ func (a *App) createBinding(resolve scopeResolver) handler {
 				{Field: "scope", From: nil, To: sc.Type + ":" + sc.Key},
 				{Field: "subjectType", From: nil, To: b.SubjectType},
 				{Field: "subject", From: nil, To: b.Subject},
-				{Field: "role", From: nil, To: b.Role},
+				{Field: "roles", From: nil, To: b.Roles},
 			},
 		})
 		writeCreated(w, sc.Location+"/"+b.ID, b.Version, views[0])
@@ -202,7 +207,7 @@ func (a *App) loadBinding(ctx context.Context, sc *bindingScope, id string) (*st
 }
 
 type bindingUpdate struct {
-	Role *string `json:"role"`
+	Roles []string `json:"roles"`
 }
 
 func (a *App) updateBinding(resolve scopeResolver) handler {
@@ -223,15 +228,14 @@ func (a *App) updateBinding(resolve scopeResolver) handler {
 			return aerr
 		}
 		var fe httpx.FieldErrors
-		if in.Role != nil {
-			fe.Add(roleError(*in.Role))
-		}
+		fe.Add(rolesError(in.Roles))
 		if aerr := fe.Err(); aerr != nil {
 			return aerr
 		}
-		if in.Role != nil && *in.Role != b.Role {
+		// The list replaces the old one; the order it is sent in does not matter.
+		if roles := authz.RoleKeys(in.Roles); !slices.Equal(roles, listedRoles(b.Roles)) {
 			res, err := a.Store.Bindings().UpdateOne(r.Context(), bson.M{"_id": b.ID, "version": b.Version},
-				bson.M{"$set": bson.M{"role": *in.Role}, "$inc": bson.M{"version": 1}})
+				bson.M{"$set": bson.M{"roles": roles}, "$inc": bson.M{"version": 1}})
 			if err != nil {
 				return err
 			}
@@ -240,9 +244,9 @@ func (a *App) updateBinding(resolve scopeResolver) handler {
 			}
 			a.Audit.Log(r.Context(), audit.Entry{
 				Actor: sc.Principal.Sub, Action: "binding_update", ObjectType: "binding", ObjectID: b.ID,
-				Changes: []audit.Change{{Field: "role", From: b.Role, To: *in.Role}},
+				Changes: []audit.Change{{Field: "roles", From: b.Roles, To: roles}},
 			})
-			b.Role, b.Version = *in.Role, b.Version+1
+			b.Roles, b.Version = roles, b.Version+1
 		}
 		views := a.bindingViews(r.Context(), sc.Key, []store.Binding{*b})
 		writeVersioned(w, http.StatusOK, b.Version, views[0])
@@ -276,7 +280,7 @@ func (a *App) deleteBinding(resolve scopeResolver) handler {
 				{Field: "scope", From: sc.Type + ":" + sc.Key, To: nil},
 				{Field: "subjectType", From: b.SubjectType, To: nil},
 				{Field: "subject", From: b.Subject, To: nil},
-				{Field: "role", From: b.Role, To: nil},
+				{Field: "roles", From: b.Roles, To: nil},
 			},
 		})
 		w.WriteHeader(http.StatusNoContent)

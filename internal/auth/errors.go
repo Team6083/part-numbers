@@ -26,6 +26,8 @@ type Error struct {
 	Kind   error
 	Reason string
 	Cause  error
+	// Principal is who was refused, set with ErrMissingRole only.
+	Principal *Principal
 }
 
 func (e *Error) Error() string {

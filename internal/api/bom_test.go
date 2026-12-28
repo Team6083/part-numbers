@@ -606,10 +606,10 @@ func TestMyScopesIncludeBOM(t *testing.T) {
 	w.bind("/projects/6083/pub", "user", "e", "editor")
 	w.bind("/projects/6083/pub", "user", "a", "admin")
 	for tok, want := range map[string]string{
-		w.user("v"): "[numbering:view bom:view]",
-		w.user("e"): "[numbering:view numbering:edit bom:view bom:edit]",
-		w.user("a"): "[numbering:view numbering:edit numbering:admin bom:view bom:edit bom:release]",
-		w.admin:     "[numbering:view numbering:edit numbering:admin bom:view bom:edit bom:release]",
+		w.user("v"): "[numbering:view bom:view core:view]",
+		w.user("e"): "[numbering:view numbering:edit numbering:order bom:view bom:edit core:view]",
+		w.user("a"): "[numbering:view numbering:edit numbering:order numbering:admin bom:view bom:edit bom:release core:view core:manage_members core:manage_settings]",
+		w.admin:     "[numbering:view numbering:edit numbering:order numbering:admin bom:view bom:edit bom:release core:view core:manage_members core:manage_settings]",
 		"":          "[numbering:view bom:view]",
 	} {
 		if got := str(w.status(w.do("GET", "/projects/6083/pub", tok, nil), 200).JSON(t)["myScopes"]); got != want {
