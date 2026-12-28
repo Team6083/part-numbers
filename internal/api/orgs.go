@@ -97,7 +97,11 @@ func (a *App) createOrg(w http.ResponseWriter, r *http.Request) error {
 	if _, err := a.Store.Orgs().InsertOne(r.Context(), &org); err != nil {
 		return mapDup(err, map[string]*httpx.APIError{"key_unique": errKeyTaken()})
 	}
-	writeCreated(w, apiPrefix+"/orgs/"+org.Key, org.Version, newOrgView(&org, store.RoleAdmin))
+	v, err := a.orgView(r.Context(), p, &org)
+	if err != nil {
+		return err
+	}
+	writeCreated(w, apiPrefix+"/orgs/"+org.Key, org.Version, v)
 	return nil
 }
 
@@ -122,7 +126,7 @@ func (a *App) getOrg(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	writeVersioned(w, http.StatusOK, acc.Org.Version, newOrgView(acc.Org, acc.Role))
+	writeVersioned(w, http.StatusOK, acc.Org.Version, newOrgView(acc.Org, acc.Grant))
 	return nil
 }
 
@@ -179,7 +183,7 @@ func (a *App) updateOrg(w http.ResponseWriter, r *http.Request) error {
 			Changes: []audit.Change{{Field: "prefix", From: oldPrefix, To: org.Prefix}},
 		})
 	}
-	writeVersioned(w, http.StatusOK, org.Version, newOrgView(org, acc.Role))
+	writeVersioned(w, http.StatusOK, org.Version, newOrgView(org, acc.Grant))
 	return nil
 }
 
@@ -234,7 +238,7 @@ func (a *App) setOrgArchived(archive bool) handler {
 				Changes: []audit.Change{{Field: "status", From: from, To: org.Status()}},
 			})
 		}
-		writeVersioned(w, http.StatusOK, org.Version, newOrgView(org, acc.Role))
+		writeVersioned(w, http.StatusOK, org.Version, newOrgView(org, acc.Grant))
 		return nil
 	}
 }

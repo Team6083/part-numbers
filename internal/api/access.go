@@ -182,10 +182,10 @@ func RequireServerAdmin(p *auth.Principal) error {
 	return nil
 }
 
-// RequireAdminAnywhere answers 403 forbidden unless p is server admin or has
-// the admin role on any org or project.
-func (a *App) RequireAdminAnywhere(ctx context.Context, p *auth.Principal) error {
-	ok, err := a.Authorizer.IsAdminAnywhere(ctx, p)
+// RequireMemberManagerAnywhere answers 403 forbidden unless p is server admin
+// or holds core:manage_members on any org or project.
+func (a *App) RequireMemberManagerAnywhere(ctx context.Context, p *auth.Principal) error {
+	ok, err := a.Authorizer.CanManageMembersAnywhere(ctx, p)
 	if err != nil {
 		return err
 	}
@@ -199,10 +199,12 @@ func (a *App) RequireAdminAnywhere(ctx context.Context, p *auth.Principal) error
 type OrgNeed int
 
 const (
-	// OrgView: org viewer, or able to see at least one project of the org.
+	// OrgView: core:view on the org, or able to see at least one project of it.
 	OrgView OrgNeed = iota
-	// OrgAdmin: admin role on the org (server admin included).
-	OrgAdmin
+	// OrgManageMembers: core:manage_members on the org.
+	OrgManageMembers
+	// OrgCreateProject: core:create_project on the org.
+	OrgCreateProject
 	// OrgServerAdmin: server admin only (the org must still be visible).
 	OrgServerAdmin
 )
@@ -211,7 +213,7 @@ const (
 type OrgAccess struct {
 	Principal *auth.Principal // never nil: org endpoints are not anonymous-readable
 	Org       *store.Org
-	Role      string // role through org bindings or server admin; "" if only visible via a project
+	Grant     authz.Grant // through org bindings or server admin; empty if only visible via a project
 }
 
 // OrgAccess authorizes the org addressed by the {org} path value. A caller who
@@ -235,11 +237,11 @@ func (a *App) OrgAccess(r *http.Request, need OrgNeed) (*OrgAccess, error) {
 		}
 		return nil, err
 	}
-	role, err := a.Authorizer.OrgRole(ctx, p, org.ID)
+	grant, err := a.Authorizer.OrgGrant(ctx, p, org.ID)
 	if err != nil {
 		return nil, err
 	}
-	if role == "" {
+	if !grant.Has(authz.CoreView) {
 		ok, err := a.Authorizer.CanViewOrg(ctx, p, org.ID)
 		if err != nil {
 			return nil, err
@@ -249,14 +251,18 @@ func (a *App) OrgAccess(r *http.Request, need OrgNeed) (*OrgAccess, error) {
 		}
 	}
 	switch need {
-	case OrgAdmin:
-		if role != store.RoleAdmin {
-			return nil, httpx.Forbidden("Org admin is required.")
+	case OrgManageMembers:
+		if !grant.Has(authz.CoreManageMembers) {
+			return nil, httpx.Forbidden("You do not have permission to do this.")
+		}
+	case OrgCreateProject:
+		if !grant.Has(authz.CoreCreateProject) {
+			return nil, httpx.Forbidden("You do not have permission to do this.")
 		}
 	case OrgServerAdmin:
 		if err := RequireServerAdmin(p); err != nil {
 			return nil, err
 		}
 	}
-	return &OrgAccess{Principal: p, Org: &org, Role: role}, nil
+	return &OrgAccess{Principal: p, Org: &org, Grant: grant}, nil
 }

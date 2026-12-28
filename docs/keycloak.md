@@ -59,6 +59,11 @@ Use `name` for a realm role and `<client-id>:<role>` for a client role, for exam
 managed inside the service with bindings (groups, realm roles, client roles, users),
 not in Keycloak.
 
+A binding gives its subject one or more of the built-in roles `viewer`, `editor`,
+`reviewer` and `admin` (`GET /api/v1/roles` lists what each grants). The roles are
+not ranked: a user holds everything granted by every binding that matches them.
+Releasing a BOM takes `reviewer` or `admin`.
+
 ## Service account for outbound calls
 
 Needed only when `PARTBOOK_BASE_URL` is set. part-numbers reads partbook as

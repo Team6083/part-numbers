@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -90,5 +91,50 @@ func TestMigrateReleaseNumbers(t *testing.T) {
 	}
 	if _, err := s.BOMReleases().InsertOne(ctx, bson.M{"projectId": "p1", "major": 1, "minor": 0}); !store.IsDuplicateKey(err) {
 		t.Fatalf("duplicate number: %v", err)
+	}
+}
+
+func TestMigrateBindingRoles(t *testing.T) {
+	s := testutil.NewStore(t)
+	ctx := context.Background()
+	if _, err := s.Bindings().InsertMany(ctx, []any{
+		bson.M{"_id": "v", "subject": "v", "role": "viewer", "version": 1},
+		bson.M{"_id": "e", "subject": "e", "role": "editor", "version": 4},
+		bson.M{"_id": "a", "subject": "a", "role": "admin", "version": 2},
+		// Converted by an earlier, interrupted run.
+		bson.M{"_id": "done", "subject": "done", "roles": bson.A{"editor", "reviewer"}, "version": 3},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Several instances may start at once, and each runs it again later.
+	errs := make(chan error)
+	for range 4 {
+		go func() { errs <- s.MigrateBindingRoles(ctx) }()
+	}
+	for range 4 {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.MigrateBindingRoles(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]struct {
+		roles   []string
+		version int64
+	}{
+		"v":    {[]string{"viewer"}, 1},
+		"e":    {[]string{"editor"}, 4},
+		"a":    {[]string{"admin"}, 2},
+		"done": {[]string{"editor", "reviewer"}, 3},
+	} {
+		var b store.Binding
+		if err := s.Bindings().FindOne(ctx, bson.M{"_id": id}).Decode(&b); err != nil ||
+			!slices.Equal(b.Roles, want.roles) || b.Version != want.version || b.Subject != id {
+			t.Fatalf("%s: %v %+v", id, err, b)
+		}
+	}
+	if n, err := s.Bindings().CountDocuments(ctx, bson.M{"role": bson.M{"$exists": true}}); err != nil || n != 0 {
+		t.Fatalf("%d bindings still have role, %v", n, err)
 	}
 }

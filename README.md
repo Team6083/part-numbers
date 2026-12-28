@@ -16,8 +16,9 @@ This repository contains only the API. The frontend lives in a separate reposito
   projects; organizations can be archived, which makes everything in them read-only.
 * Item allocation, rename, re-parenting of assemblies, obsolete and restore.
 * Lookup by full part number, including retired prefixes.
-* Roles (viewer, editor, admin) bound to Keycloak groups, realm roles, client roles
-  or users, at org or project level, plus server admins and project visibility.
+* Roles (viewer, editor, reviewer, admin) bound to Keycloak groups, realm roles,
+  client roles or users, at org or project level, plus server admins and project
+  visibility. A binding can carry several roles, and permissions add up.
 * BOM releases can be shared with a public, view-only link that can be revoked
   (off unless `SHARE_LINKS_ENABLED` is set).
 * Optimistic concurrency with `ETag` and `If-Match` on all versioned resources.

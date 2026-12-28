@@ -50,7 +50,7 @@ type projectCreate struct {
 }
 
 func (a *App) createProject(w http.ResponseWriter, r *http.Request) error {
-	acc, err := a.OrgAccess(r, OrgAdmin)
+	acc, err := a.OrgAccess(r, OrgCreateProject)
 	if err != nil {
 		return err
 	}
@@ -201,7 +201,7 @@ type projectUpdate struct {
 }
 
 func (a *App) updateProject(w http.ResponseWriter, r *http.Request) error {
-	acc, err := a.ProjectAccess(r, authz.NumberingAdmin, false)
+	acc, err := a.ProjectAccess(r, authz.CoreManageSettings, false)
 	if err != nil {
 		return err
 	}

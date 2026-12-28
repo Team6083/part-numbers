@@ -4,7 +4,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/team6083/part-numbers/internal/testutil"
 	"github.com/team6083/part-numbers/internal/testutil/apitest"
 )
 
@@ -14,17 +13,20 @@ func TestMe(t *testing.T) {
 	if r["sub"] != "root" || r["isAdmin"] != true || r["allowed"] != true || r["email"] != "root@example.com" {
 		t.Fatalf("%v", r)
 	}
-	if roles, _ := r["roles"].([]any); len(roles) != 1 || roles[0] != testutil.AdminRole {
+	if str(r["roles"]) != "[admin]" {
 		t.Fatalf("roles %v", r["roles"])
 	}
 	u := w.user("u1", apitest.WithRealmRoles("pn-user", "unrelated"))
 	r = w.status(w.do("GET", "/me", u, nil), 200).JSON(t)
-	if r["isAdmin"] != false || str(r["roles"]) != "[pn-user]" {
+	if r["isAdmin"] != false || str(r["roles"]) != "[]" {
 		t.Fatalf("%v", r)
 	}
 	w.code(w.do("GET", "/me", "", nil), 401, "unauthenticated")
-	// Valid token but no ALLOWED_ROLES role.
-	w.code(w.do("GET", "/me", w.user("nobody"), nil), 403, "missing_role")
+	// A valid token without an ALLOWED_ROLES role is told so.
+	r = w.status(w.do("GET", "/me", w.user("nobody"), nil), 200).JSON(t)
+	if r["allowed"] != false || r["isAdmin"] != false || str(r["roles"]) != "[]" || r["sub"] != "nobody" {
+		t.Fatalf("%v", r)
+	}
 	w.code(w.do("GET", "/orgs", w.user("nobody"), nil), 403, "missing_role")
 }
 
@@ -40,7 +42,7 @@ func TestOrgLifecycleAndConditionalRequests(t *testing.T) {
 	if created.Header.Get("Location") != "/api/v1/orgs/6083" || etag(created) != `"1"` {
 		t.Fatalf("headers %v", created.Header)
 	}
-	if o := created.JSON(t); o["version"] != float64(1) || o["myRole"] != "admin" {
+	if o := created.JSON(t); o["version"] != float64(1) || str(o["myRoles"]) != "[admin]" {
 		t.Fatalf("%v", o)
 	}
 	w.code(w.do("POST", "/orgs", w.admin, m{"key": "6083", "name": "Again"}), 409, "key_taken")
@@ -103,8 +105,8 @@ func TestOrgLifecycleAndConditionalRequests(t *testing.T) {
 	w.createProject("6083", "p1", m{"visibility": "internal"})
 	w.status(w.do("GET", "/orgs/6083", alice, nil), 200)
 	w.code(patch(alice, `"2"`, m{"name": "Mine"}), 403, "forbidden")
-	if o := w.do("GET", "/orgs/6083", alice, nil).JSON(t); o["myRole"] != nil {
-		t.Fatalf("myRole should be null when visible only through a project: %v", o)
+	if o := w.do("GET", "/orgs/6083", alice, nil).JSON(t); str(o["myRoles"]) != "[]" || str(o["myScopes"]) != "[]" {
+		t.Fatalf("myRoles should be empty when visible only through a project: %v", o)
 	}
 }
 
@@ -125,9 +127,9 @@ func TestOrgListVisibilityAndPaging(t *testing.T) {
 	for _, it := range r["items"].([]any) {
 		o := it.(m)
 		keys = append(keys, o["key"].(string))
-		roles[o["key"].(string)] = o["myRole"]
+		roles[o["key"].(string)] = str(o["myRoles"])
 	}
-	if str(keys) != "[o2 o3]" || roles["o2"] != "viewer" || roles["o3"] != nil {
+	if str(keys) != "[o2 o3]" || roles["o2"] != "[viewer]" || roles["o3"] != "[]" {
 		t.Fatalf("%v %v", keys, roles)
 	}
 

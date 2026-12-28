@@ -77,6 +77,13 @@ Tests are in `internal/api/orgs_archive_test.go`.
 | --- | --- |
 | A viewer binding on `/6083` covers `/6083/mech` but not `/60831` | `TestGroupBindingMatching` (`internal/authz/authz_test.go`), `TestBindingsGrantAccess` (`internal/api/bindings_test.go`) |
 | An org editor is editor on every project of the org; a project-level viewer binding does not downgrade it | `TestOrgBindingNotDowngradedByProject` (`authz_test.go`) |
+| The scopes of all matching org, project and group bindings add up; an unknown stored role grants nothing | `TestRolesAreCombined` (`roles_test.go`), `TestRolesAddUp` (`authz_test.go`) |
+| A reviewer releases a BOM but cannot edit the BOM or items (403) | `TestReviewerReleasesButDoesNotEdit` (`roles_test.go`) |
+| A binding needs a non-empty list of known roles without repeats (400 on `roles`); the same set in another order changes nothing; a change is audited with the old and new lists | `TestBindingRoleLists` (`roles_test.go`) |
+| Bindings stored with a single role are converted at start-up, keeping what they grant; repeating it changes nothing | `TestMigrateBindingRoles` (`internal/store/migrate_test.go`) |
+| `GET /roles` lists the four roles with the scopes that are enforced | `TestRolesMatchEnforcement` (`roles_test.go`) |
+| `core:manage_members` on any org, also one without projects, allows managing its bindings and searching users; in an archived org `myScopes` lists only view scopes while such reads keep working | `TestOrgAdminOfAnEmptyOrg` (`roles_test.go`), `TestCanManageMembersAnywhere` (`authz_test.go`) |
+| `GET /me` lists the roles from all bindings and the token's name claims; outside `ALLOWED_ROLES` it answers 200 with `allowed` false and no roles | `TestMe` (`orgs_test.go`), `TestMeProfile`, `TestRolesAreCombined` (`roles_test.go`) |
 | `private` is 404 to non-members; `internal` is readable but not writable by every signed-in user | `TestVisibility` (`authz_test.go`), `TestProjectVisibilityAndRoles` (`projects_test.go`), `TestItemPermissions` (`partnumbers_test.go`) |
 | An editor obsoleting gets 403 `forbidden`; a user outside `ALLOWED_ROLES` gets 403 `missing_role` | `TestItemPermissions` (`partnumbers_test.go`), `TestProjectVisibilityAndRoles` (`projects_test.go`) |
 | With `PUBLIC_PROJECTS_ENABLED=false`, anonymous reads of `public` return 401 and setting `public` returns 400; when enabled, anonymous reads work and omit `createdBy` | `TestPublicProjectsFlagOff`, `TestPublicProjectsFlagOn` (`projects_test.go`), `TestItemPublicAnonymousRead` (`partnumbers_test.go`) |
@@ -110,7 +117,7 @@ Tests are in `internal/api/orgs_archive_test.go`.
 | A line created while its item is being moved out from under its assembly never leaves an illegal line | `TestBOMLineCreationRacesReparent` |
 | Custom parts: field limits and URL check; `?linked=false` and `?linked=true` filter; `""` clears optional text; a linked custom part cannot be changed or used by a new line (409 `custom_part_linked`) | `TestBOMCustomParts` |
 | A viewer reads the BOM but cannot write (403); an editor writes; a `private` project's BOM is 404 to non-members; a `public` project's BOM is readable anonymously (when enabled) and omits `createdBy` | `TestBOMPermissions`, `TestBOMPublicDisabled` |
-| `myScopes` lists the numbering scopes, then the BOM scopes, for viewer, editor, admin, server admin and anonymous callers | `TestMyScopesIncludeBOM` (`bom_test.go`), `TestServerAdminAndScopes` (`internal/authz/authz_test.go`) |
+| `myScopes` lists the numbering, then the BOM, then the core scopes, for viewer, editor, admin, server admin and anonymous callers | `TestMyScopesIncludeBOM` (`bom_test.go`), `TestServerAdminAndScopes` (`internal/authz/authz_test.go`) |
 | The swerve example: with 0000 using 0100 x1, 0100 using 0700 x4 and bearing B x2, and 0700 using bearing B x3, bearing B has total 14 | `TestTotalsSwerveExample` (`internal/bom/totals_test.go`) |
 | Three levels (0000 uses 0200 x2, 0200 uses 0400 x3, 0400 uses 0401 x2): 0401 has total 12 | `TestTotalsThreeLevels` (`totals_test.go`), `TestBOMTotals` (`internal/api/bomtotals_test.go`) |
 | An assembly no line connects to a top-level assembly, and everything below it, has total 0 and no spares; lines of obsolete items still count | `TestTotalsDisconnectedSubtreeIsZero`, `TestTotalsIgnoreIllegalLinesAndCountObsolete` (`totals_test.go`), `TestBOMTotals` |

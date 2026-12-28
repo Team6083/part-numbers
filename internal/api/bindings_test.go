@@ -21,10 +21,10 @@ func TestBindingLifecycle(t *testing.T) {
 			base := scope.path + "/bindings"
 
 			// Create each subject type.
-			u := w.status(w.do("POST", base, w.admin, m{"subjectType": "user", "subject": "carol", "role": "viewer"}), 201)
+			u := w.status(w.do("POST", base, w.admin, m{"subjectType": "user", "subject": "carol", "roles": []string{"viewer"}}), 201)
 			b := u.JSON(t)
 			if b["subjectDisplay"] != "Test carol" || b["subject"] != "carol" || b["scopeType"] != scope.scopeType ||
-				b["scopeKey"] != scope.scopeKey || b["role"] != "viewer" || b["version"] != float64(1) ||
+				b["scopeKey"] != scope.scopeKey || str(b["roles"]) != "[viewer]" || b["version"] != float64(1) ||
 				b["createdBy"].(m)["id"] != "root" || etag(u) != `"1"` {
 				t.Fatalf("%v %v", b, u.Header)
 			}
@@ -32,21 +32,21 @@ func TestBindingLifecycle(t *testing.T) {
 			if u.Header.Get("Location") != "/api/v1"+base+"/"+id {
 				t.Fatalf("Location %q", u.Header.Get("Location"))
 			}
-			g := w.status(w.do("POST", base, w.admin, m{"subjectType": "group", "subject": "/6083/mech", "role": "editor"}), 201).JSON(t)
+			g := w.status(w.do("POST", base, w.admin, m{"subjectType": "group", "subject": "/6083/mech", "roles": []string{"editor"}}), 201).JSON(t)
 			if g["subjectDisplay"] != "/6083/mech" {
 				t.Fatalf("%v", g)
 			}
-			w.status(w.do("POST", base, w.admin, m{"subjectType": "realm_role", "subject": "mechanics", "role": "editor"}), 201)
-			w.status(w.do("POST", base, w.admin, m{"subjectType": "client_role", "subject": "tools:lead", "role": "admin"}), 201)
+			w.status(w.do("POST", base, w.admin, m{"subjectType": "realm_role", "subject": "mechanics", "roles": []string{"editor"}}), 201)
+			w.status(w.do("POST", base, w.admin, m{"subjectType": "client_role", "subject": "tools:lead", "roles": []string{"admin"}}), 201)
 
 			// Duplicates (same scope, type and subject) conflict, whatever the role.
-			w.code(w.do("POST", base, w.admin, m{"subjectType": "user", "subject": "carol", "role": "admin"}), 409, "binding_exists")
+			w.code(w.do("POST", base, w.admin, m{"subjectType": "user", "subject": "carol", "roles": []string{"admin"}}), 409, "binding_exists")
 			// The same subject on the other scope is a different binding.
 			other := "/orgs/6083/bindings"
 			if scope.name == "org" {
 				other = "/projects/6083/23/bindings"
 			}
-			w.status(w.do("POST", other, w.admin, m{"subjectType": "user", "subject": "carol", "role": "viewer"}), 201)
+			w.status(w.do("POST", other, w.admin, m{"subjectType": "user", "subject": "carol", "roles": []string{"viewer"}}), 201)
 
 			// Validation.
 			bad := func(body m, field string) {
@@ -56,18 +56,18 @@ func TestBindingLifecycle(t *testing.T) {
 					t.Fatalf("%v: want field %s: %s", body, field, r.Body)
 				}
 			}
-			bad(m{"subjectType": "user", "subject": "ghost", "role": "viewer"}, "subject")
-			bad(m{"subjectType": "group", "subject": "6083/mech", "role": "viewer"}, "subject")
-			bad(m{"subjectType": "client_role", "subject": "nocolon", "role": "viewer"}, "subject")
-			bad(m{"subjectType": "client_role", "subject": ":role", "role": "viewer"}, "subject")
-			bad(m{"subjectType": "client_role", "subject": "client:", "role": "viewer"}, "subject")
-			bad(m{"subjectType": "team", "subject": "x", "role": "viewer"}, "subjectType")
-			bad(m{"subject": "x", "role": "viewer"}, "subjectType")
-			bad(m{"subjectType": "realm_role", "subject": "x", "role": "owner"}, "role")
-			bad(m{"subjectType": "realm_role", "subject": "x"}, "role")
-			bad(m{"subjectType": "realm_role", "subject": "", "role": "viewer"}, "subject")
-			bad(m{"subjectType": "realm_role", "subject": " x", "role": "viewer"}, "subject")
-			bad(m{"subjectType": "realm_role", "subject": "x", "role": "viewer", "extra": true}, "extra")
+			bad(m{"subjectType": "user", "subject": "ghost", "roles": []string{"viewer"}}, "subject")
+			bad(m{"subjectType": "group", "subject": "6083/mech", "roles": []string{"viewer"}}, "subject")
+			bad(m{"subjectType": "client_role", "subject": "nocolon", "roles": []string{"viewer"}}, "subject")
+			bad(m{"subjectType": "client_role", "subject": ":role", "roles": []string{"viewer"}}, "subject")
+			bad(m{"subjectType": "client_role", "subject": "client:", "roles": []string{"viewer"}}, "subject")
+			bad(m{"subjectType": "team", "subject": "x", "roles": []string{"viewer"}}, "subjectType")
+			bad(m{"subject": "x", "roles": []string{"viewer"}}, "subjectType")
+			bad(m{"subjectType": "realm_role", "subject": "x", "roles": []string{"owner"}}, "roles")
+			bad(m{"subjectType": "realm_role", "subject": "x"}, "roles")
+			bad(m{"subjectType": "realm_role", "subject": "", "roles": []string{"viewer"}}, "subject")
+			bad(m{"subjectType": "realm_role", "subject": " x", "roles": []string{"viewer"}}, "subject")
+			bad(m{"subjectType": "realm_role", "subject": "x", "roles": []string{"viewer"}, "extra": true}, "extra")
 
 			// List with paging; the user binding shows the user's name.
 			var ids []string
@@ -86,17 +86,17 @@ func TestBindingLifecycle(t *testing.T) {
 				t.Fatalf("ids %v", ids)
 			}
 
-			// PATCH role.
+			// PATCH roles.
 			url := base + "/" + id
-			w.code(w.do("PATCH", url, w.admin, m{"role": "editor"}, apitest.InvalidRequest()), 428, "if_match_required")
-			w.code(w.do("PATCH", url, w.admin, m{"role": "editor"}, apitest.IfMatch(`"3"`)), 412, "version_conflict")
-			w.code(w.do("PATCH", url, w.admin, m{"role": "owner"}, apitest.IfMatch(`"1"`), apitest.InvalidRequest()), 400, "invalid_request")
+			w.code(w.do("PATCH", url, w.admin, m{"roles": []string{"editor"}}, apitest.InvalidRequest()), 428, "if_match_required")
+			w.code(w.do("PATCH", url, w.admin, m{"roles": []string{"editor"}}, apitest.IfMatch(`"3"`)), 412, "version_conflict")
+			w.code(w.do("PATCH", url, w.admin, m{"roles": []string{"owner"}}, apitest.IfMatch(`"1"`), apitest.InvalidRequest()), 400, "invalid_request")
 			w.code(w.do("PATCH", url, w.admin, m{"subject": "x"}, apitest.IfMatch(`"1"`), apitest.InvalidRequest()), 400, "invalid_request")
-			r := w.status(w.do("PATCH", url, w.admin, m{"role": "editor"}, apitest.IfMatch(`"1"`)), 200)
-			if r.JSON(t)["role"] != "editor" || etag(r) != `"2"` {
+			r := w.status(w.do("PATCH", url, w.admin, m{"roles": []string{"editor"}}, apitest.IfMatch(`"1"`)), 200)
+			if str(r.JSON(t)["roles"]) != "[editor]" || etag(r) != `"2"` {
 				t.Fatalf("%s %v", r.Body, r.Header)
 			}
-			r = w.status(w.do("PATCH", url, w.admin, m{"role": "editor"}, apitest.IfMatch(`"2"`)), 200)
+			r = w.status(w.do("PATCH", url, w.admin, m{"roles": []string{"editor"}}, apitest.IfMatch(`"2"`)), 200)
 			if etag(r) != `"2"` {
 				t.Fatal("no-op bumped the version")
 			}
@@ -104,7 +104,7 @@ func TestBindingLifecycle(t *testing.T) {
 				t.Fatalf("binding_update audit lines: %d", n)
 			}
 			// A binding id of the other scope is not found here.
-			w.code(w.do("PATCH", scope.path+"/bindings/nope", w.admin, m{"role": "editor"}, apitest.IfMatch(`"1"`)), 404, "not_found")
+			w.code(w.do("PATCH", scope.path+"/bindings/nope", w.admin, m{"roles": []string{"editor"}}, apitest.IfMatch(`"1"`)), 404, "not_found")
 
 			// DELETE.
 			w.code(w.do("DELETE", url, w.admin, nil, apitest.InvalidRequest()), 428, "if_match_required")
@@ -130,7 +130,7 @@ func TestBindingManagementPermissions(t *testing.T) {
 	w := newWorld(t, nil)
 	w.createOrg("6083")
 	w.createProject("6083", "23", nil)
-	body := m{"subjectType": "realm_role", "subject": "x", "role": "viewer"}
+	body := m{"subjectType": "realm_role", "subject": "x", "roles": []string{"viewer"}}
 
 	oEditor := w.signIn("oeditor")
 	w.bind("/orgs/6083", "user", "oeditor", "editor")
@@ -176,14 +176,14 @@ func TestBindingsGrantAccess(t *testing.T) {
 	// A group binding on /6083 covers its sub-groups, not /60831 nor a parent group.
 	w.bind("/orgs/6083", "group", "/6083", "viewer")
 	r := w.status(w.do("GET", "/projects/6083/23", mech, nil), 200).JSON(t)
-	if str(r["myScopes"]) != "[numbering:view bom:view]" {
+	if str(r["myScopes"]) != "[numbering:view bom:view core:view]" {
 		t.Fatalf("%v", r)
 	}
 	w.code(w.do("GET", "/projects/6083/23", lookalike, nil), 404, "not_found")
 	w.status(w.do("GET", "/projects/6083/23", parentOnly, nil), 200) // equal to the binding path
 	w.code(w.do("GET", "/projects/6083/23", nobody, nil), 404, "not_found")
 	w.code(w.do("GET", "/projects/other/x", mech, nil), 404, "not_found")
-	if o := w.status(w.do("GET", "/orgs/6083", mech, nil), 200).JSON(t); o["myRole"] != "viewer" {
+	if o := w.status(w.do("GET", "/orgs/6083", mech, nil), 200).JSON(t); str(o["myRoles"]) != "[viewer]" {
 		t.Fatalf("%v", o)
 	}
 	// Viewer cannot write; the listing contains only the visible project.
@@ -197,7 +197,7 @@ func TestBindingsGrantAccess(t *testing.T) {
 	w.bind("/projects/6083/23", "realm_role", "mechanics", "viewer")
 	editor := w.user("ed", apitest.WithRealmRoles("mechanics"))
 	r = w.status(w.do("GET", "/projects/6083/23", editor, nil), 200).JSON(t)
-	if str(r["myScopes"]) != "[numbering:view numbering:edit bom:view bom:edit]" {
+	if str(r["myScopes"]) != "[numbering:view numbering:edit numbering:order bom:view bom:edit core:view]" {
 		t.Fatalf("%v", r)
 	}
 
@@ -205,7 +205,7 @@ func TestBindingsGrantAccess(t *testing.T) {
 	w.bind("/projects/6083/23", "client_role", "tools:lead", "admin")
 	lead := w.user("lead", func(tk *testutil.Token) { tk.ResourceAccess = map[string][]string{"tools": {"lead"}} })
 	r = w.status(w.do("GET", "/projects/6083/23", lead, nil), 200).JSON(t)
-	if str(r["myScopes"]) != "[numbering:view numbering:edit numbering:admin bom:view bom:edit bom:release]" {
+	if str(r["myScopes"]) != "[numbering:view numbering:edit numbering:order numbering:admin bom:view bom:edit bom:release core:view core:manage_members core:manage_settings]" {
 		t.Fatalf("%v", r)
 	}
 	// ... and the admin may now change the name, but not the prefix.

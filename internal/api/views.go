@@ -23,10 +23,12 @@ type orgView struct {
 	Prefix     string     `json:"prefix"`
 	Status     string     `json:"status"`
 	ArchivedAt *time.Time `json:"archivedAt"`
-	MyRole     *string    `json:"myRole"`
-	Version    int64      `json:"version"`
-	CreatedAt  time.Time  `json:"createdAt"`
-	UpdatedAt  time.Time  `json:"updatedAt"`
+	// MyRoles and MyScopes are what the caller holds on the org itself.
+	MyRoles   []string      `json:"myRoles"`
+	MyScopes  []authz.Scope `json:"myScopes"`
+	Version   int64         `json:"version"`
+	CreatedAt time.Time     `json:"createdAt"`
+	UpdatedAt time.Time     `json:"updatedAt"`
 }
 
 // orgPrefix is what the default prefix of new projects of o starts with.
@@ -38,22 +40,33 @@ func orgPrefix(o *store.Org) string {
 }
 
 func (a *App) orgView(ctx context.Context, p *auth.Principal, o *store.Org) (orgView, error) {
-	role, err := a.Authorizer.OrgRole(ctx, p, o.ID)
+	grant, err := a.Authorizer.OrgGrant(ctx, p, o.ID)
 	if err != nil {
 		return orgView{}, err
 	}
-	return newOrgView(o, role), nil
+	return newOrgView(o, grant), nil
 }
 
-func newOrgView(o *store.Org, role string) orgView {
+// shownScopes is scopes as a response lists them on something in org o (nil
+// if unknown): never null, and only the view scopes when o is archived, since
+// nothing can be changed then. It does not affect what is permitted.
+func shownScopes(o *store.Org, scopes []authz.Scope) []authz.Scope {
+	out := []authz.Scope{}
+	for _, s := range scopes {
+		if o == nil || !o.Archived() || authz.ViewScope(s) == s {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func newOrgView(o *store.Org, grant authz.Grant) orgView {
 	v := orgView{ID: o.ID, Key: o.Key, Name: o.Name, Prefix: orgPrefix(o), Status: o.Status(), Version: o.Version,
+		MyRoles: append([]string{}, grant.Roles...), MyScopes: shownScopes(o, grant.Scopes),
 		CreatedAt: o.CreatedAt.UTC(), UpdatedAt: o.UpdatedAt.UTC()}
 	if o.ArchivedAt != nil {
 		t := o.ArchivedAt.UTC()
 		v.ArchivedAt = &t
-	}
-	if role != "" {
-		v.MyRole = &role
 	}
 	return v
 }
@@ -76,8 +89,7 @@ type projectView struct {
 }
 
 // projectViews builds the views of projects in one go (orgs and aliases are
-// fetched in two queries). p may be nil (anonymous): myScopes is then the
-// view scopes, numbering:view and bom:view.
+// fetched in two queries). p may be nil (anonymous).
 func (a *App) projectViews(ctx context.Context, p *auth.Principal, projects []store.Project, known map[string]*store.Org) ([]projectView, error) {
 	orgs := map[string]*store.Org{}
 	for id, o := range known {
@@ -122,30 +134,18 @@ func (a *App) projectViews(ctx context.Context, p *auth.Principal, projects []st
 	out := make([]projectView, 0, len(projects))
 	for i := range projects {
 		pr := &projects[i]
-		var scopes []authz.Scope
-		if p == nil {
-			scopes = authz.ScopesForRole(store.RoleViewer)
-		} else {
-			var err error
-			if scopes, err = a.Authorizer.MyScopes(ctx, p, pr); err != nil {
-				return nil, err
-			}
+		scopes, err := a.Authorizer.MyScopes(ctx, p, pr)
+		if err != nil {
+			return nil, err
 		}
 		o := orgs[pr.OrgID]
-		if o != nil && o.Archived() {
-			// Nothing can be changed, so only the view scopes are left.
-			scopes = slices.DeleteFunc(scopes, func(s authz.Scope) bool { return authz.ViewScope(s) != s })
-		}
-		if scopes == nil {
-			scopes = []authz.Scope{}
-		}
 		prev := aliases[pr.ID]
 		if prev == nil {
 			prev = []string{}
 		}
 		v := projectView{
 			ID: pr.ID, Key: pr.Key, Name: pr.Name, Visibility: pr.Visibility, Prefix: pr.Prefix,
-			PreviousPrefixes: prev, Scheme: pr.Scheme, MyScopes: scopes, Version: pr.Version,
+			PreviousPrefixes: prev, Scheme: pr.Scheme, MyScopes: shownScopes(o, scopes), Version: pr.Version,
 			CreatedAt: pr.CreatedAt.UTC(), UpdatedAt: pr.UpdatedAt.UTC(),
 		}
 		if o != nil {
@@ -173,10 +173,22 @@ type bindingView struct {
 	SubjectDisplay string `json:"subjectDisplay"`
 	// SubjectProfile is the profile of a user subject.
 	SubjectProfile store.NameProfile `json:"subjectProfile,omitempty"`
-	Role           string            `json:"role"`
+	Roles          []string          `json:"roles"`
 	CreatedBy      actorView         `json:"createdBy"`
 	CreatedAt      time.Time         `json:"createdAt"`
 	Version        int64             `json:"version"`
+}
+
+// listedRoles is the roles of a binding as a response lists them: in the order
+// of the role table, followed by any this version does not know.
+func listedRoles(keys []string) []string {
+	out := authz.RoleKeys(keys)
+	for _, k := range keys {
+		if !slices.Contains(out, k) {
+			out = append(out, k)
+		}
+	}
+	return out
 }
 
 // bindingViews builds binding views for one scope. scopeKey is "<org>" or
@@ -203,7 +215,7 @@ func (a *App) bindingViews(ctx context.Context, scopeKey string, bs []store.Bind
 		}
 		out = append(out, bindingView{
 			ID: b.ID, ScopeType: b.ScopeType, ScopeKey: scopeKey, SubjectType: b.SubjectType,
-			Subject: b.Subject, SubjectDisplay: disp, Role: b.Role, CreatedBy: users.actor(b.CreatedBy),
+			Subject: b.Subject, SubjectDisplay: disp, Roles: listedRoles(b.Roles), CreatedBy: users.actor(b.CreatedBy),
 			SubjectProfile: profile,
 			CreatedAt:      b.CreatedAt.UTC(), Version: b.Version,
 		})

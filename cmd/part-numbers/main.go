@@ -61,6 +61,9 @@ func run() error {
 	if err := st.MigrateReleaseNumbers(startCtx); err != nil {
 		return fmt.Errorf("migrate release numbers: %w", err)
 	}
+	if err := st.MigrateBindingRoles(startCtx); err != nil {
+		return fmt.Errorf("migrate binding roles: %w", err)
+	}
 	if err := st.EnsureIndexes(startCtx); err != nil {
 		return err
 	}

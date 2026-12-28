@@ -25,7 +25,7 @@ Formats:
 | `OIDC_AUDIENCE` | none | yes | string | Value the access token's `aud` must contain (`part-numbers-api`). |
 | `OIDC_CLOCK_SKEW` | `60s` | no | non-negative duration | Tolerance for `exp` and `nbf`. |
 | `OIDC_GROUPS_CLAIM` | `groups` | no | claim name | Token claim holding group paths, used for group bindings. The Keycloak mapper must emit full paths (for example `/6083/mech`). |
-| `ALLOWED_ROLES` | unset (no restriction) | no | role list | Roles that may use the service. Callers matching `ADMIN_ROLES` always pass. Others get 403 `missing_role`. |
+| `ALLOWED_ROLES` | unset (no restriction) | no | role list | Roles that may use the service. Callers matching `ADMIN_ROLES` always pass. Others get 403 `missing_role`, except on `GET /api/v1/me`, which answers with `allowed` false. |
 | `ADMIN_ROLES` | none | yes | role list with at least one entry | Server administrators: all permissions everywhere, including creating orgs and changing prefixes. |
 | `PARTBOOK_BASE_URL` | unset (partbook off) | no | `http(s)` URL without credentials, query or fragment | Root URL of the partbook service, for example `https://partbook.example.org`. The service adds `/api/v1` itself; a value ending in `/api/v1` stops startup. Unset: everything that needs partbook returns 503 `upstream_unavailable`; the rest of the service works. |
 | `OIDC_SERVICE_CLIENT_ID` | none | when `PARTBOOK_BASE_URL` is set | string | Client id of the service account this service uses for every call to another service (today: partbook). |

@@ -267,8 +267,8 @@ func TestArchivedOrgRefusesWritesAndAllowsReads(t *testing.T) {
 	writes := map[string]opCall{
 		"PATCH /orgs/{org}":                                  {"/orgs/6083", m{"name": "x"}},
 		"POST /orgs/{org}/projects":                          {"/orgs/6083/projects", m{"key": "25", "name": "x"}},
-		"POST /orgs/{org}/bindings":                          {"/orgs/6083/bindings", m{"subjectType": "user", "subject": "u", "role": "viewer"}},
-		"PATCH /orgs/{org}/bindings/{bindingId}":             {"/orgs/6083/bindings/" + orgBinding, m{"role": "editor"}},
+		"POST /orgs/{org}/bindings":                          {"/orgs/6083/bindings", m{"subjectType": "user", "subject": "u", "roles": []string{"viewer"}}},
+		"PATCH /orgs/{org}/bindings/{bindingId}":             {"/orgs/6083/bindings/" + orgBinding, m{"roles": []string{"editor"}}},
 		"DELETE /orgs/{org}/bindings/{bindingId}":            {"/orgs/6083/bindings/" + orgBinding, nil},
 		"PATCH /projects/{org}/{proj}":                       {proj, m{"name": "x"}},
 		"POST /projects/{org}/{proj}/prefix":                 {proj + "/prefix", m{"prefix": "zz", "confirmPrefix": "6083-23"}},
@@ -276,8 +276,8 @@ func TestArchivedOrgRefusesWritesAndAllowsReads(t *testing.T) {
 		"PATCH /items/{itemId}":                              {"/items/" + tr.p401, m{"name": "x"}},
 		"POST /items/{itemId}/obsolete":                      {"/items/" + tr.p401 + "/obsolete", nil},
 		"POST /items/{itemId}/restore":                       {"/items/" + tr.p001 + "/restore", nil},
-		"POST /projects/{org}/{proj}/bindings":               {proj + "/bindings", m{"subjectType": "user", "subject": "u", "role": "viewer"}},
-		"PATCH /projects/{org}/{proj}/bindings/{bindingId}":  {proj + "/bindings/" + projBinding, m{"role": "editor"}},
+		"POST /projects/{org}/{proj}/bindings":               {proj + "/bindings", m{"subjectType": "user", "subject": "u", "roles": []string{"viewer"}}},
+		"PATCH /projects/{org}/{proj}/bindings/{bindingId}":  {proj + "/bindings/" + projBinding, m{"roles": []string{"editor"}}},
 		"DELETE /projects/{org}/{proj}/bindings/{bindingId}": {proj + "/bindings/" + projBinding, nil},
 		"POST /projects/{org}/{proj}/bom/lines":              {bomp + "/lines", lineBody(tr.a200, "item", tr.p201, 1)},
 		"PATCH /projects/{org}/{proj}/bom/lines/{lineId}":    {bomp + "/lines/" + str(line["id"]), m{"quantity": 2}},
@@ -387,10 +387,14 @@ func TestArchivedOrgRefusesWritesAndAllowsReads(t *testing.T) {
 	}
 
 	// Only the view scopes are left, for admins too.
-	wantView := "[numbering:view bom:view]"
+	wantView := "[numbering:view bom:view core:view]"
 	for name, token := range map[string]string{"admin": w.admin, "padmin": padmin, "viewer": viewer, "anonymous": ""} {
+		want := wantView
+		if name == "anonymous" {
+			want = "[numbering:view bom:view]"
+		}
 		p := w.status(w.do("GET", proj, token, nil), 200).JSON(t)
-		if str(p["myScopes"]) != wantView || p["orgStatus"] != "archived" {
+		if str(p["myScopes"]) != want || p["orgStatus"] != "archived" {
 			t.Fatalf("%s: %v %v", name, p["myScopes"], p["orgStatus"])
 		}
 	}

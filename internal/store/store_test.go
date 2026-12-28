@@ -107,7 +107,7 @@ func TestEnsureIndexes(t *testing.T) {
 		t.Fatalf("duplicate alias: %v", err)
 	}
 
-	b := store.Binding{ID: store.NewID(), ScopeType: "org", ScopeID: "o", SubjectType: "group", Subject: "/6083", Role: "viewer", Version: 1}
+	b := store.Binding{ID: store.NewID(), ScopeType: "org", ScopeID: "o", SubjectType: "group", Subject: "/6083", Roles: []string{"viewer"}, Version: 1}
 	if _, err := s.Bindings().InsertOne(ctx, b); err != nil {
 		t.Fatal(err)
 	}

@@ -82,10 +82,10 @@ func (w *world) createProject(org, key string, extra m) m {
 func etag(r *apitest.Resp) string { return r.Header.Get("ETag") }
 
 // bind creates a binding as the server admin and returns its response.
-func (w *world) bind(scopePath, subjectType, subject, role string) *apitest.Resp {
+func (w *world) bind(scopePath, subjectType, subject string, roles ...string) *apitest.Resp {
 	w.t.Helper()
 	return w.status(w.do("POST", scopePath+"/bindings", w.admin,
-		m{"subjectType": subjectType, "subject": subject, "role": role}), 201)
+		m{"subjectType": subjectType, "subject": subject, "roles": roles}), 201)
 }
 
 func (w *world) projectDoc(org, proj string) store.Project {
