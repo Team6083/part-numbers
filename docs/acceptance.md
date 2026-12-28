@@ -188,7 +188,7 @@ Share links (tests in `internal/api/bomshare_test.go`):
 
 | Acceptance item | Tests |
 | --- | --- |
-| Only `bom:release` creates, reads and revokes the link of a release (viewer and editor 403, non-member 404, anonymous 401); a release has one link (409 `share_link_exists`), also under concurrent creates; an unknown `releaseNo` is 404 | `TestShareLinkManagement`, `TestShareLinkConcurrentCreate` |
+| Only `bom:release` (reviewer or admin) creates, reads and revokes the link of a release, also in a `private` project (viewer and editor 403, non-member 404, anonymous 401); a release has one link (409 `share_link_exists`), also under concurrent creates; an unknown `releaseNo` is 404 | `TestShareLinkManagement`, `TestReviewerSharesPrivateRelease`, `TestShareLinkConcurrentCreate` |
 | Anyone holding the token reads that release, of a `private` project too, without `releasedBy`; `Authorization` is ignored; no other release and not the draft can be reached; responses carry `Cache-Control: no-store`, `X-Robots-Tag: noindex` and `Referrer-Policy: no-referrer` | `TestShareLinkPublicRead` |
 | Unknown, malformed and revoked tokens give the same 404; a link created after a revoke has a new token | `TestShareLinkPublicRead`, `TestShareLinkManagement` |
 | With `SHARE_LINKS_ENABLED=false` creating returns 400 and links return 404, while reading and revoking them still works; links work again when it is turned on | `TestShareLinksDisabled` |
