@@ -42,10 +42,13 @@ func TestNameProfileFromToken(t *testing.T) {
 			store.NameProfile{"name": "Test s1", "given_name": "怡君", "nickname": "J"}},
 		{"bad claims", map[string]any{"given_name": 5, "family_name": []string{"x"}, "nickname": long + "林", "middle_name": long}, "Test s1",
 			store.NameProfile{"name": "Test s1", "middle_name": long}},
-		{"name is not a string", map[string]any{"name": 5}, "s1", nil},
+		{"name is not a string", map[string]any{"name": 5}, "jun", nil},
+		{"name is empty", map[string]any{"name": ""}, "jun", store.NameProfile{"name": ""}},
+		{"no usable name", map[string]any{"name": 5, "preferred_username": []string{"x"}}, "s1", nil},
+		{"empty names", map[string]any{"name": "", "preferred_username": ""}, "s1", store.NameProfile{"name": ""}},
 	} {
 		tk := iss.Token("s1")
-		tk.Extra = tc.extra
+		tk.PreferredUsername, tk.Extra = "jun", tc.extra
 		r := httptest.NewRequest("GET", "/x", nil)
 		r.Header.Set("Authorization", "Bearer "+iss.Sign(t, tk))
 		if _, err := a.Authenticate(r); err != nil {
