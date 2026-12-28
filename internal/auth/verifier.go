@@ -87,7 +87,6 @@ func NewVerifier(cfg *config.Config, opts VerifierOptions) *Verifier {
 
 type tokenClaims struct {
 	Typ         string `json:"typ"`
-	Preferred   string `json:"preferred_username"`
 	Email       string `json:"email"`
 	RealmAccess struct {
 		Roles []string `json:"roles"`
@@ -146,7 +145,10 @@ func (v *Verifier) Verify(ctx context.Context, raw string) (*Principal, error) {
 
 	name, _ := all["name"].(string)
 	if name == "" {
-		name = claims.Preferred
+		name, _ = all["preferred_username"].(string)
+	}
+	if name == "" {
+		name = std.Subject
 	}
 	realm := claims.RealmAccess.Roles
 	var client []string

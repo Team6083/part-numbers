@@ -85,7 +85,7 @@ Tests are in `internal/api/orgs_archive_test.go`.
 
 | Acceptance item | Tests (file) |
 | --- | --- |
-| The name claims of the token are stored as the user's `profile`; a claim that is gone is removed, and a change of only one claim is stored despite the cache; claims that are not strings or are longer than 200 characters are dropped without failing the request | `TestNameProfileFromToken` (`internal/auth/profile_test.go`) |
+| The name claims of the token are stored as the user's `profile`; a claim that is gone is removed, and a change of only one claim is stored despite the cache; claims that are not strings or are longer than 200 characters are dropped without failing the request; the name is the `name` claim, else `preferred_username`, else the `sub` | `TestNameProfileFromToken` (`internal/auth/profile_test.go`) |
 | Actors carry the current `profile` next to the name stored with the record, user bindings carry `subjectProfile`; both are omitted when unknown, and anonymous reads and shared releases contain neither actors nor profiles | `TestActorProfiles` (`internal/api/profiles_test.go`) |
 | A failed read of `users` does not fail a binding write; the stored name is returned and the write is audited | `TestBindingWritesSurviveProfileReadFailure` (`profiles_test.go`) |
 | A list response reads `users` once | `TestListsReadUsersOnce` (`profiles_test.go`) |
@@ -165,9 +165,11 @@ Tests are in `internal/api/bomreleases_test.go`.
 | Without `If-Match` 428; with a stale or weak draft `ETag` 412; a release increases the draft version | `TestBOMReleasePreconditionsAndValidation`, `TestBOMReleaseIsFrozen` |
 | `label` at most 100 and `note` at most 2000 characters; unknown fields and a missing body return 400 | `TestBOMReleasePreconditionsAndValidation` |
 | After renaming items and materials and changing revisions, lines, overrides, rules, custom parts and the partbook cache, a release and its totals are unchanged | `TestBOMReleaseIsFrozen` |
-| Release numbers are consecutive; of two concurrent releases with the same `ETag`, on one or two replicas, exactly one succeeds | `TestBOMReleaseIsFrozen`, `TestBOMConcurrentReleases` |
+| Release numbers are consecutive: major, minor, minor, major, minor gives 1, 1.1, 1.2, 2, 2.1; no `kind` is major, another value or a minor release before the first major one returns 400 | `TestBOMReleaseNumbers` |
+| Releases and drafts numbered 1, 2, 3 by an older version are converted at start, also after an interrupted run | `TestMigrateReleaseNumbers` (`internal/store/migrate_test.go`) |
+| Of two concurrent releases with the same `ETag`, on one or two replicas, exactly one succeeds | `TestBOMConcurrentReleases` |
 | Custom parts not linked, inactive and missing partbook parts do not block and are listed in `warnings` | `TestBOMReleaseIsFrozen`, `TestBOMReleasePartbook` |
-| The list is newest first with cursor pages and no snapshots; an unknown or non-integer `releaseNo` is 404 | `TestBOMReleaseIsFrozen` |
+| The list is newest first with cursor pages and no snapshots; an unknown `releaseNo`, or one not written the standard way (`1.0`, `01`, `v1`), is 404 | `TestBOMReleaseIsFrozen`, `TestBOMReleaseNumbers` |
 | A release writes the audit log line `bom_release` | `TestBOMReleaseIsFrozen` |
 | `PATCH` changes or clears the `label` only; the note and snapshot stay, the draft version does not move, and `note` or other fields, or a label over 100 characters, return 400 | `TestBOMReleaseRename` |
 | Releases carry `version`, also for anonymous readers, and single reads and writes send it as `ETag`; renaming without `If-Match` is 428, with a stale tag 412, and a request that changes nothing keeps the version | `TestBOMReleaseRename`, `TestBOMReleasePermissions` |

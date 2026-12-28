@@ -62,7 +62,7 @@ func (s *Store) EnsureIndexes(ctx context.Context) error {
 			{Keys: bson.D{{Key: "partbookId", Value: 1}}, Options: options.Index().SetUnique(true).SetName("partbookId_unique")},
 		}},
 		{s.BOMReleases(), []mongo.IndexModel{
-			{Keys: bson.D{{Key: "projectId", Value: 1}, {Key: "releaseNo", Value: 1}}, Options: options.Index().SetUnique(true).SetName("projectId_releaseNo_unique")},
+			{Keys: bson.D{{Key: "projectId", Value: 1}, {Key: "major", Value: 1}, {Key: "minor", Value: 1}}, Options: options.Index().SetUnique(true).SetName("projectId_major_minor_unique")},
 		}},
 		{s.BOMShareLinks(), []mongo.IndexModel{
 			{Keys: bson.D{{Key: "tokenHash", Value: 1}}, Options: options.Index().SetUnique(true).SetName("tokenHash_unique")},

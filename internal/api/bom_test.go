@@ -282,7 +282,7 @@ func TestBOMDraftVersion(t *testing.T) {
 	// One draft per project, created by the first write.
 	var doc store.BOMDraft
 	pid := w.projectDoc("6083", "23").ID
-	if err := w.env.Store.BOMDrafts().FindOne(t.Context(), bson.M{"projectId": pid}).Decode(&doc); err != nil || doc.NextReleaseNo != 1 || doc.Version != 5 {
+	if err := w.env.Store.BOMDrafts().FindOne(t.Context(), bson.M{"projectId": pid}).Decode(&doc); err != nil || doc.LastMajor != 0 || doc.LastMinor != 0 || doc.Version != 5 {
 		t.Fatalf("%+v %v", doc, err)
 	}
 	// Another project has its own draft.

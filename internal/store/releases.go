@@ -54,7 +54,8 @@ type Totals struct {
 type BOMRelease struct {
 	ID           string           `bson:"_id"`
 	ProjectID    string           `bson:"projectId"`
-	ReleaseNo    int              `bson:"releaseNo"`
+	Major        int              `bson:"major"` // from 1
+	Minor        int              `bson:"minor"` // from 0
 	Label        string           `bson:"label"`
 	Note         string           `bson:"note"`
 	DraftVersion int64            `bson:"draftVersion"`

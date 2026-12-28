@@ -13,6 +13,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 
 	"github.com/team6083/part-numbers/internal/api"
+	"github.com/team6083/part-numbers/internal/httpx"
 	"github.com/team6083/part-numbers/internal/testutil"
 	"github.com/team6083/part-numbers/internal/testutil/apitest"
 )
@@ -157,8 +158,80 @@ func TestBOMReleasePreconditionsAndValidation(t *testing.T) {
 	w.code(w.release(w.admin, tag, m{}), 412, "version_conflict")
 }
 
-// Releases keep their content whatever changes afterwards, and are numbered
-// 1, 2, 3.
+// releaseKind releases the current draft as the server admin with body and
+// checks the number of the release.
+func (w *world) releaseKind(body m, want string, major, minor int) {
+	w.t.Helper()
+	_, tag := w.draft("6083", "23")
+	r := w.status(w.release(w.admin, tag, body), 201)
+	rel := r.JSON(w.t)
+	if rel["releaseNo"] != want || rel["major"] != float64(major) || rel["minor"] != float64(minor) {
+		w.t.Fatalf("want %s: %s", want, r.Body)
+	}
+	if loc := r.Header.Get("Location"); loc != "/api/v1"+releasesPath("6083", "23")+"/"+want {
+		w.t.Fatal(loc)
+	}
+	if got := w.status(w.do("GET", releasesPath("6083", "23")+"/"+want, w.admin, nil), 200); string(got.Body) != string(r.Body) {
+		w.t.Fatalf("GET %s: %s", want, got.Body)
+	}
+}
+
+func TestBOMReleaseNumbers(t *testing.T) {
+	w, tr := newBOMWorld(t)
+	list := releasesPath("6083", "23")
+
+	// Without a major release there is nothing to correct.
+	fieldError(t, w.release(w.admin, `"0"`, m{"kind": "minor"}), "kind", "invalid")
+	w.mkLine("6083", "23", tr.top, "item", tr.a100, 1)
+	before, tag := w.draft("6083", "23")
+	fieldError(t, w.release(w.admin, tag, m{"kind": "minor"}), "kind", "invalid")
+	for _, bad := range []any{"", "patch", "Major", 1} {
+		fieldError(t, w.release(w.admin, tag, m{"kind": bad}, apitest.InvalidRequest()), "kind", "invalid")
+	}
+	if after, _ := w.draft("6083", "23"); after["version"] != before["version"] || w.releaseCount() != 0 {
+		t.Fatal("something was released")
+	}
+
+	w.releaseKind(m{}, "1", 1, 0)
+	w.releaseKind(m{"kind": "minor"}, "1.1", 1, 1)
+	w.releaseKind(m{"kind": "minor"}, "1.2", 1, 2)
+	w.releaseKind(m{"kind": "major"}, "2", 2, 0)
+	w.releaseKind(m{"kind": "minor"}, "2.1", 2, 1)
+
+	for _, limit := range []int{1, 2, 3, 50} {
+		var nos []string
+		cursor := ""
+		for {
+			page := w.status(w.do("GET", list+fmt.Sprintf("?limit=%d", limit)+cursor, w.admin, nil), 200).JSON(t)
+			for _, it := range page["items"].([]any) {
+				nos = append(nos, str(it.(m)["releaseNo"]))
+			}
+			if page["nextCursor"] == nil {
+				break
+			}
+			cursor = "&cursor=" + str(page["nextCursor"])
+		}
+		if !slices.Equal(nos, []string{"2.1", "2", "1.2", "1.1", "1"}) {
+			t.Fatalf("limit %d: %v", limit, nos)
+		}
+	}
+	old := httpx.EncodeCursor(m{"before": 2})
+	fieldError(t, w.do("GET", list+"?cursor="+old, w.admin, nil), "cursor", "invalid")
+
+	for _, missing := range []string{"3", "1.3", "2.2"} {
+		w.code(w.do("GET", list+"/"+missing, w.admin, nil), 404, "not_found")
+	}
+	for _, bad := range []string{"0", "-1", "x", "v1", "V1", "1.0", "01", "1.01", "1.", ".1", "0.1", "1.1.1", "+1", "1%20", "1%0A", "99999999999999999999", "1.99999999999999999999"} {
+		w.code(w.do("GET", list+"/"+bad, w.admin, nil, apitest.InvalidRequest()), 404, "not_found")
+		w.code(w.do("PATCH", list+"/"+bad, w.admin, m{"label": "x"}, apitest.IfMatch(`"1"`), apitest.InvalidRequest()), 404, "not_found")
+		w.code(w.do("GET", list+"/"+bad+"/share-link", w.admin, nil, apitest.InvalidRequest()), 404, "not_found")
+	}
+	if r := w.status(w.do("PATCH", list+"/1.1", w.admin, m{"label": "fix"}, apitest.IfMatch(`"1"`)), 200).JSON(t); r["releaseNo"] != "1.1" || r["label"] != "fix" {
+		t.Fatalf("%v", r)
+	}
+}
+
+// Releases keep their content whatever changes afterwards.
 func TestBOMReleaseIsFrozen(t *testing.T) {
 	w, tr := newPartbookWorld(t, nil)
 	pla := str(w.mkMaterial("PLA+", nil)["id"])
@@ -185,7 +258,7 @@ func TestBOMReleaseIsFrozen(t *testing.T) {
 	}
 	rel := r.JSON(t)
 	w.wantDraftVersion("6083", "23", int(before["version"].(float64))+1)
-	if rel["releaseNo"] != float64(1) || rel["draftVersion"] != before["version"] || rel["label"] != "Regionals" || rel["note"] != "first" {
+	if rel["releaseNo"] != "1" || rel["draftVersion"] != before["version"] || rel["label"] != "Regionals" || rel["note"] != "first" {
 		t.Fatalf("%s", r.Body)
 	}
 	if rel["releasedBy"].(m)["id"] != "root" {
@@ -244,7 +317,7 @@ func TestBOMReleaseIsFrozen(t *testing.T) {
 	// Releases 2 and 3; the inactive part is a warning.
 	for no := 2; no <= 3; no++ {
 		r := w.status(w.releaseNow(), 201)
-		if r.JSON(t)["releaseNo"] != float64(no) {
+		if r.JSON(t)["releaseNo"] != fmt.Sprint(no) {
 			t.Fatalf("%s", r.Body)
 		}
 		if got := w.warnings(r); got != `[{"code":"partbook_inactive","ids":["`+pbA+`"]}]` {
@@ -256,7 +329,7 @@ func TestBOMReleaseIsFrozen(t *testing.T) {
 	}
 
 	// The list is newest first, without snapshots, with cursor pages.
-	var nos []float64
+	var nos []string
 	cursor := ""
 	for pages := 0; pages < 3; pages++ {
 		page := w.status(w.do("GET", releasesPath("6083", "23")+"?limit=2"+cursor, w.admin, nil), 200).JSON(t)
@@ -264,14 +337,14 @@ func TestBOMReleaseIsFrozen(t *testing.T) {
 			if _, ok := it.(m)["snapshot"]; ok || it.(m)["warnings"] == nil {
 				t.Fatalf("%v", it)
 			}
-			nos = append(nos, it.(m)["releaseNo"].(float64))
+			nos = append(nos, str(it.(m)["releaseNo"]))
 		}
 		if page["nextCursor"] == nil {
 			break
 		}
 		cursor = "&cursor=" + str(page["nextCursor"])
 	}
-	if !slices.Equal(nos, []float64{3, 2, 1}) {
+	if !slices.Equal(nos, []string{"3", "2", "1"}) {
 		t.Fatalf("%v", nos)
 	}
 	fieldError(t, w.do("GET", releasesPath("6083", "23")+"?cursor=!!", w.admin, nil), "cursor", "invalid")
@@ -362,7 +435,7 @@ func TestBOMConcurrentReleases(t *testing.T) {
 			}
 			list := w.status(w.do("GET", releasesPath("6083", "23"), w.admin, nil), 200).JSON(t)["items"].([]any)
 			for i, it := range list {
-				if it.(m)["releaseNo"] != float64(rounds-i) {
+				if it.(m)["releaseNo"] != fmt.Sprint(rounds-i) {
 					t.Fatalf("%v", list)
 				}
 			}

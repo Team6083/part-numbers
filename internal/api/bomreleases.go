@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"net/http"
+	"regexp"
 	"slices"
 	"strconv"
 	"time"
@@ -39,6 +40,43 @@ const (
 	maxReleaseNote  = 2000
 )
 
+// Release kinds: a major release is numbered 1, 2, 3; a minor one corrects the
+// newest major release and is numbered 1.1, 1.2.
+const (
+	releaseMajor = "major"
+	releaseMinor = "minor"
+)
+
+// releaseNoPattern is the only accepted way to write a release number, so each
+// release has one URL: no "1.0", "01" or "v1".
+var releaseNoPattern = regexp.MustCompile(`^([1-9][0-9]*)(?:\.([1-9][0-9]*))?$`)
+
+// releaseNo is the number of a release as shown and used in URLs: "1", "1.1".
+func releaseNo(rel *store.BOMRelease) string {
+	if rel.Minor == 0 {
+		return strconv.Itoa(rel.Major)
+	}
+	return strconv.Itoa(rel.Major) + "." + strconv.Itoa(rel.Minor)
+}
+
+// parseReleaseNo is the reverse of releaseNo.
+func parseReleaseNo(s string) (major, minor int, ok bool) {
+	parts := releaseNoPattern.FindStringSubmatch(s)
+	if parts == nil {
+		return 0, 0, false
+	}
+	major, err := strconv.Atoi(parts[1])
+	if err != nil {
+		return 0, 0, false
+	}
+	if parts[2] != "" {
+		if minor, err = strconv.Atoi(parts[2]); err != nil {
+			return 0, 0, false
+		}
+	}
+	return major, minor, true
+}
+
 // Release warning codes. Warnings do not block a release.
 const (
 	warnPartbookInactive   = "partbook_inactive"
@@ -48,7 +86,9 @@ const (
 
 type releaseSummaryView struct {
 	ID           string                 `json:"id"`
-	ReleaseNo    int                    `json:"releaseNo"`
+	ReleaseNo    string                 `json:"releaseNo"`
+	Major        int                    `json:"major"`
+	Minor        int                    `json:"minor"`
 	Label        string                 `json:"label"`
 	Note         string                 `json:"note"`
 	DraftVersion int64                  `json:"draftVersion"`
@@ -77,7 +117,8 @@ type snapshotRuleView struct {
 
 func newReleaseSummaryView(p *auth.Principal, users knownUsers, rel *store.BOMRelease) releaseSummaryView {
 	v := releaseSummaryView{
-		ID: rel.ID, ReleaseNo: rel.ReleaseNo, Label: rel.Label, Note: rel.Note, DraftVersion: rel.DraftVersion,
+		ID: rel.ID, ReleaseNo: releaseNo(rel), Major: rel.Major, Minor: rel.Minor,
+		Label: rel.Label, Note: rel.Note, DraftVersion: rel.DraftVersion,
 		Warnings: rel.Warnings, ReleasedAt: rel.ReleasedAt.UTC(), Version: rel.Version,
 	}
 	v.ReleasedBy = users.actorFor(p, rel.ReleasedBy)
@@ -111,8 +152,9 @@ func newReleaseView(p *auth.Principal, users knownUsers, rel *store.BOMRelease) 
 }
 
 type releaseCreate struct {
-	Label string `json:"label"`
-	Note  string `json:"note"`
+	Kind  *string `json:"kind"` // absent is major
+	Label string  `json:"label"`
+	Note  string  `json:"note"`
 }
 
 // createRelease releases the draft the caller has seen: If-Match is the draft
@@ -137,7 +179,18 @@ func (a *App) createRelease(w http.ResponseWriter, r *http.Request) error {
 	if aerr := httpx.DecodeJSON(w, r, &in); aerr != nil {
 		return aerr
 	}
+	kind := releaseMajor
+	if in.Kind != nil {
+		kind = *in.Kind
+	}
 	var fe httpx.FieldErrors
+	switch {
+	case kind != releaseMajor && kind != releaseMinor:
+		fe.Add(refField("kind", httpx.FieldInvalid, "Must be major or minor."))
+	case kind == releaseMinor && draft.LastMajor == 0:
+		// Still true in the transaction: a release changes the draft version.
+		fe.Add(refField("kind", httpx.FieldInvalid, "The first release must be a major one."))
+	}
 	fe.Add(httpx.CheckName("label", in.Label, 0, maxReleaseLabel))
 	if utf8.RuneCountInString(in.Note) > maxReleaseNote {
 		fe.Add(refField("note", httpx.FieldTooLong, "Must be at most 2000 characters."))
@@ -162,7 +215,7 @@ func (a *App) createRelease(w http.ResponseWriter, r *http.Request) error {
 	var rel store.BOMRelease
 	err = a.bomTx(ctx, proj.ID, func(ctx context.Context) error {
 		var err error
-		rel, err = a.release(ctx, r, proj.ID)
+		rel, err = a.release(ctx, r, proj.ID, kind)
 		if err != nil {
 			return err
 		}
@@ -171,16 +224,16 @@ func (a *App) createRelease(w http.ResponseWriter, r *http.Request) error {
 		return err
 	})
 	if err != nil {
-		return mapDup(err, map[string]*httpx.APIError{"projectId_releaseNo_unique": httpx.VersionConflict()})
+		return mapDup(err, map[string]*httpx.APIError{"projectId_major_minor_unique": httpx.VersionConflict()})
 	}
 	a.Audit.Log(ctx, audit.Entry{
 		Actor: acc.Principal.Sub, Action: "bom_release", ObjectType: "bom_release", ObjectID: rel.ID,
 		Changes: []audit.Change{
-			{Field: "releaseNo", From: nil, To: rel.ReleaseNo},
+			{Field: "releaseNo", From: nil, To: releaseNo(&rel)},
 			{Field: "draftVersion", From: nil, To: rel.DraftVersion},
 		},
 	})
-	w.Header().Set("Location", bomLocation(acc, "/releases/"+strconv.Itoa(rel.ReleaseNo)))
+	w.Header().Set("Location", bomLocation(acc, "/releases/"+releaseNo(&rel)))
 	// This ETag is the release's; the request's If-Match was the draft's.
 	writeVersioned(w, http.StatusCreated, rel.Version, newReleaseView(acc.Principal, a.actorUsers(ctx, acc.Principal, rel.ReleasedBy), &rel))
 	return nil
@@ -189,7 +242,7 @@ func (a *App) createRelease(w http.ResponseWriter, r *http.Request) error {
 // release checks the draft, takes its next release number and builds the
 // release. It must run inside the transaction that inserts the release. The
 // draft version increases too, so the same ETag cannot release twice.
-func (a *App) release(ctx context.Context, r *http.Request, projectID string) (store.BOMRelease, error) {
+func (a *App) release(ctx context.Context, r *http.Request, projectID, kind string) (store.BOMRelease, error) {
 	var none store.BOMRelease
 	var draft store.BOMDraft
 	if err := a.Store.BOMDrafts().FindOne(ctx, bson.M{"projectId": projectID}).Decode(&draft); err != nil && !isNoDocs(err) {
@@ -216,9 +269,13 @@ func (a *App) release(ctx context.Context, r *http.Request, projectID string) (s
 		return none, err
 	}
 
+	major, minor := draft.LastMajor+1, 0
+	if kind == releaseMinor {
+		major, minor = draft.LastMajor, draft.LastMinor+1
+	}
 	t := now()
 	res, err := a.Store.BOMDrafts().UpdateOne(ctx, bson.M{"projectId": projectID, "version": draft.Version},
-		bson.M{"$inc": bson.M{"version": 1, "nextReleaseNo": 1}, "$set": bson.M{"updatedAt": t}})
+		bson.M{"$inc": bson.M{"version": 1}, "$set": bson.M{"lastMajor": major, "lastMinor": minor, "updatedAt": t}})
 	if err != nil {
 		return none, err
 	}
@@ -226,7 +283,7 @@ func (a *App) release(ctx context.Context, r *http.Request, projectID string) (s
 		return none, httpx.VersionConflict()
 	}
 	return store.BOMRelease{
-		ID: store.NewID(), ProjectID: projectID, ReleaseNo: draft.NextReleaseNo, DraftVersion: draft.Version,
+		ID: store.NewID(), ProjectID: projectID, Major: major, Minor: minor, DraftVersion: draft.Version,
 		Snapshot: snapshot, Warnings: releaseWarnings(data), ReleasedAt: t, Version: 1, CreatedAt: t, UpdatedAt: t,
 	}, nil
 }
@@ -389,7 +446,8 @@ func (a *App) listReleases(w http.ResponseWriter, r *http.Request) error {
 		return aerr
 	}
 	var c struct {
-		Before int `json:"before"`
+		Major int `json:"major"`
+		Minor int `json:"minor"`
 	}
 	filter := bson.M{"projectId": acc.Project.ID}
 	ok, aerr := httpx.DecodeCursor(page.Cursor, &c)
@@ -397,10 +455,17 @@ func (a *App) listReleases(w http.ResponseWriter, r *http.Request) error {
 		return aerr
 	}
 	if ok {
-		filter["releaseNo"] = bson.M{"$lt": c.Before}
+		// A cursor of an older version of the service has no major number.
+		if c.Major < 1 {
+			return httpx.InvalidField("cursor", httpx.FieldInvalid, "cursor is not valid.")
+		}
+		filter["$or"] = bson.A{
+			bson.M{"major": bson.M{"$lt": c.Major}},
+			bson.M{"major": c.Major, "minor": bson.M{"$lt": c.Minor}},
+		}
 	}
 	cur, err := a.Store.BOMReleases().Find(r.Context(), filter, options.Find().
-		SetSort(bson.D{{Key: "releaseNo", Value: -1}}).SetProjection(bson.M{"snapshot": 0}).SetLimit(int64(page.Limit+1)))
+		SetSort(bson.D{{Key: "major", Value: -1}, {Key: "minor", Value: -1}}).SetProjection(bson.M{"snapshot": 0}).SetLimit(int64(page.Limit+1)))
 	if err != nil {
 		return err
 	}
@@ -411,7 +476,8 @@ func (a *App) listReleases(w http.ResponseWriter, r *http.Request) error {
 	next := ""
 	if len(list) > page.Limit {
 		list = list[:page.Limit]
-		c.Before = list[len(list)-1].ReleaseNo
+		last := &list[len(list)-1]
+		c.Major, c.Minor = last.Major, last.Minor
 		next = httpx.EncodeCursor(c)
 	}
 	actors := make([]store.Actor, len(list))
@@ -440,15 +506,15 @@ func (a *App) getRelease(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// loadRelease reads the release of the request's {releaseNo}; a number that is
-// not a positive integer or has no release is 404.
+// loadRelease reads the release of the request's {releaseNo}; one that is
+// not written the standard way or has no release is 404.
 func (a *App) loadRelease(r *http.Request, projectID string, opts ...options.Lister[options.FindOneOptions]) (*store.BOMRelease, error) {
-	no, err := strconv.Atoi(r.PathValue("releaseNo"))
-	if err != nil || no < 1 {
+	major, minor, ok := parseReleaseNo(r.PathValue("releaseNo"))
+	if !ok {
 		return nil, httpx.NotFound("Not found.")
 	}
 	var rel store.BOMRelease
-	if err := a.Store.BOMReleases().FindOne(r.Context(), bson.M{"projectId": projectID, "releaseNo": no}, opts...).Decode(&rel); err != nil {
+	if err := a.Store.BOMReleases().FindOne(r.Context(), bson.M{"projectId": projectID, "major": major, "minor": minor}, opts...).Decode(&rel); err != nil {
 		if isNoDocs(err) {
 			return nil, httpx.NotFound("Not found.")
 		}

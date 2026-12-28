@@ -16,7 +16,7 @@ import (
 // returns an ErrMissingRole error instead).
 type Principal struct {
 	Sub   string
-	Name  string // token "name", else "preferred_username"
+	Name  string // token "name", else "preferred_username", else the sub
 	Email string
 	// Profile holds the token's name claims, nil if it has none.
 	Profile store.NameProfile

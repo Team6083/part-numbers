@@ -41,7 +41,7 @@ func (a *App) bumpDraft(ctx context.Context, projectID string) error {
 	_, err := a.Store.BOMDrafts().UpdateOne(ctx, bson.M{"projectId": projectID}, bson.M{
 		"$inc":         bson.M{"version": 1},
 		"$set":         bson.M{"updatedAt": t},
-		"$setOnInsert": bson.M{"_id": store.NewID(), "nextReleaseNo": 1, "createdAt": t},
+		"$setOnInsert": bson.M{"_id": store.NewID(), "lastMajor": 0, "lastMinor": 0, "createdAt": t},
 	}, options.UpdateOne().SetUpsert(true))
 	return err
 }

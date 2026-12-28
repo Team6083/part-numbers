@@ -1428,7 +1428,7 @@ paths:
       operationId: listBomReleases
       summary: List the releases (bom:view, anonymous read)
       description: |
-        Newest first (highest `releaseNo` first), without the snapshots. `releasedBy` is
+        Newest first (highest `major`, then highest `minor`), without the snapshots. `releasedBy` is
         omitted for anonymous callers.
       security:
         - bearerAuth: []
@@ -1468,8 +1468,13 @@ paths:
         of them (the codes of `GET .../bom`). Things that do not block are listed in the
         release's `warnings`.
 
-        Releases are numbered 1, 2, 3 per project and cannot be deleted. Only the `label`
-        can be changed afterwards (`PATCH`).
+        Releases are numbered per project. `kind: major` (the default) takes the next
+        major number: 1, 2, 3. `kind: minor` corrects the newest major release and takes
+        its next minor number: after 1.1 comes 1.2. Once 2 is released there are no more
+        1.x releases. A minor release before the first major one returns 400
+        `invalid_request` with `details.fields.kind`.
+
+        Releases cannot be deleted. Only the `label` can be changed afterwards (`PATCH`).
 
         The request's `If-Match` is the draft `ETag`; the `ETag` of the 201 response is the
         new release's, for renaming it.
@@ -1517,7 +1522,9 @@ paths:
       tags: [BOM]
       operationId: getBomRelease
       summary: One release with its snapshot and totals (bom:view, anonymous read)
-      description: A `releaseNo` that is not a positive integer, or has no release, returns 404.
+      description: |
+        A `releaseNo` that is not written as in the release (`1.0`, `01`, `v1`), or has no
+        release, returns 404.
       security:
         - bearerAuth: []
         - {}
@@ -2075,7 +2082,8 @@ components:
       name: releaseNo
       in: path
       required: true
-      schema: {type: integer, minimum: 1}
+      description: "`releaseNo` of the release: `1` for a major release, `1.1` for a minor one."
+      schema: {$ref: "#/components/schemas/BomReleaseNo"}
     ShareToken:
       name: token
       in: path
@@ -2859,10 +2867,20 @@ components:
         ratio: {type: number, minimum: 0, maximum: 10, description: "At most two decimals; a number with more returns 400."}
         add: {type: integer, minimum: 0, maximum: 9999}
         min: {type: integer, minimum: 0, maximum: 9999}
+    BomReleaseNo:
+      type: string
+      description: "`<major>` when `minor` is 0, otherwise `<major>.<minor>`."
+      pattern: '^[1-9][0-9]*(\.[1-9][0-9]*)?$'
+      examples: ["1", "1.1"]
     BomReleaseCreate:
       type: object
       additionalProperties: false
       properties:
+        kind:
+          type: [string, "null"]
+          enum: [major, minor, null]
+          default: major
+          description: "`major` takes the next major number, `minor` the next minor number of the newest major release. Absent or `null` is `major`."
         label: {type: string, maxLength: 100, description: No surrounding whitespace.}
         note: {type: string, maxLength: 2000}
     BomReleaseUpdate:
@@ -2889,10 +2907,12 @@ components:
           items: {type: string}
     BomReleaseSummary:
       type: object
-      required: [id, releaseNo, label, note, draftVersion, warnings, releasedAt, version]
+      required: [id, releaseNo, major, minor, label, note, draftVersion, warnings, releasedAt, version]
       properties:
         id: {type: string}
-        releaseNo: {type: integer, minimum: 1}
+        releaseNo: {$ref: "#/components/schemas/BomReleaseNo"}
+        major: {type: integer, minimum: 1}
+        minor: {type: integer, minimum: 0, description: 0 for a major release.}
         label: {type: string}
         note: {type: string}
         draftVersion: {type: integer, description: The draft version that was released.}
