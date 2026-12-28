@@ -190,12 +190,15 @@ const (
 // first write to it. Version increases on every write to anything in the
 // draft (lines, custom parts), in the same transaction as the write.
 type BOMDraft struct {
-	ID            string    `bson:"_id" json:"id"`
-	ProjectID     string    `bson:"projectId" json:"projectId"`
-	Version       int64     `bson:"version" json:"version"`
-	NextReleaseNo int       `bson:"nextReleaseNo" json:"nextReleaseNo"`
-	CreatedAt     time.Time `bson:"createdAt" json:"createdAt"`
-	UpdatedAt     time.Time `bson:"updatedAt" json:"updatedAt"`
+	ID        string `bson:"_id" json:"id"`
+	ProjectID string `bson:"projectId" json:"projectId"`
+	Version   int64  `bson:"version" json:"version"`
+	// LastMajor and LastMinor number the newest release; both are 0 before the
+	// first one.
+	LastMajor int       `bson:"lastMajor" json:"lastMajor"`
+	LastMinor int       `bson:"lastMinor" json:"lastMinor"`
+	CreatedAt time.Time `bson:"createdAt" json:"createdAt"`
+	UpdatedAt time.Time `bson:"updatedAt" json:"updatedAt"`
 }
 
 // BOMLine says that assembly ParentItemID uses Quantity of the child. ChildID

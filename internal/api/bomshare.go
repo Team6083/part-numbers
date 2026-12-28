@@ -8,7 +8,6 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"net/http"
-	"strconv"
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -114,32 +113,22 @@ type sharedReleaseView struct {
 }
 
 // shareTarget authorizes the caller for the share link of the release in the
-// path and returns the id of that release. Only creating a link needs an active
+// path and returns that release without its snapshot. Only creating a link needs an active
 // org: a leaked link must be revocable while the org is archived.
-func (a *App) shareTarget(r *http.Request) (*ProjectAccess, int, string, error) {
+func (a *App) shareTarget(r *http.Request) (*ProjectAccess, *store.BOMRelease, error) {
 	acc, err := a.projectAccess(r, authz.BOMRelease, false, r.Method == http.MethodPost)
 	if err != nil {
-		return nil, 0, "", err
+		return nil, nil, err
 	}
-	no, err := strconv.Atoi(r.PathValue("releaseNo"))
-	if err != nil || no < 1 {
-		return nil, 0, "", httpx.NotFound("Not found.")
+	rel, err := a.loadRelease(r, acc.Project.ID, options.FindOne().SetProjection(bson.M{"snapshot": 0}))
+	if err != nil {
+		return nil, nil, err
 	}
-	var rel struct {
-		ID string `bson:"_id"`
-	}
-	if err := a.Store.BOMReleases().FindOne(r.Context(), bson.M{"projectId": acc.Project.ID, "releaseNo": no},
-		options.FindOne().SetProjection(bson.M{"_id": 1})).Decode(&rel); err != nil {
-		if isNoDocs(err) {
-			return nil, 0, "", httpx.NotFound("Not found.")
-		}
-		return nil, 0, "", err
-	}
-	return acc, no, rel.ID, nil
+	return acc, rel, nil
 }
 
 func (a *App) createShareLink(w http.ResponseWriter, r *http.Request) error {
-	acc, no, releaseID, err := a.shareTarget(r)
+	acc, rel, err := a.shareTarget(r)
 	if err != nil {
 		return err
 	}
@@ -152,7 +141,7 @@ func (a *App) createShareLink(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	link := store.BOMShareLink{
-		ID: id, TokenHash: hashShareToken(token), TokenSealed: sealed, ProjectID: acc.Project.ID, ReleaseID: releaseID,
+		ID: id, TokenHash: hashShareToken(token), TokenSealed: sealed, ProjectID: acc.Project.ID, ReleaseID: rel.ID,
 		CreatedBy: actorOf(acc.Principal), CreatedAt: now(),
 	}
 	if _, err := a.Store.BOMShareLinks().InsertOne(r.Context(), &link); err != nil {
@@ -160,8 +149,8 @@ func (a *App) createShareLink(w http.ResponseWriter, r *http.Request) error {
 			"releaseId_unique": httpx.Conflict("share_link_exists", "The release already has a share link; revoke it to create a new one."),
 		})
 	}
-	a.auditShareLink(r.Context(), acc, "bom_share_link_create", releaseID)
-	w.Header().Set("Location", bomLocation(acc, "/releases/"+strconv.Itoa(no)+"/share-link"))
+	a.auditShareLink(r.Context(), acc, "bom_share_link_create", rel.ID)
+	w.Header().Set("Location", bomLocation(acc, "/releases/"+releaseNo(rel)+"/share-link"))
 	a.writeShareLink(w, r.Context(), http.StatusCreated, acc.Principal, &link, &token)
 	return nil
 }
@@ -182,11 +171,11 @@ func (a *App) loadShareLink(ctx context.Context, releaseID string) (*store.BOMSh
 }
 
 func (a *App) getShareLink(w http.ResponseWriter, r *http.Request) error {
-	acc, _, releaseID, err := a.shareTarget(r)
+	acc, rel, err := a.shareTarget(r)
 	if err != nil {
 		return err
 	}
-	link, err := a.loadShareLink(r.Context(), releaseID)
+	link, err := a.loadShareLink(r.Context(), rel.ID)
 	if err != nil {
 		return err
 	}
@@ -195,11 +184,11 @@ func (a *App) getShareLink(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (a *App) deleteShareLink(w http.ResponseWriter, r *http.Request) error {
-	acc, _, releaseID, err := a.shareTarget(r)
+	acc, rel, err := a.shareTarget(r)
 	if err != nil {
 		return err
 	}
-	link, err := a.loadShareLink(r.Context(), releaseID)
+	link, err := a.loadShareLink(r.Context(), rel.ID)
 	if err != nil {
 		return err
 	}
@@ -218,7 +207,7 @@ func (a *App) deleteShareLink(w http.ResponseWriter, r *http.Request) error {
 	if res.DeletedCount == 0 {
 		return httpx.VersionConflict()
 	}
-	a.auditShareLink(r.Context(), acc, "bom_share_link_delete", releaseID)
+	a.auditShareLink(r.Context(), acc, "bom_share_link_delete", rel.ID)
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }

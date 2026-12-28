@@ -58,6 +58,9 @@ func run() error {
 	if err := st.Ping(startCtx); err != nil {
 		return fmt.Errorf("mongodb unreachable: %w", err)
 	}
+	if err := st.MigrateReleaseNumbers(startCtx); err != nil {
+		return fmt.Errorf("migrate release numbers: %w", err)
+	}
 	if err := st.EnsureIndexes(startCtx); err != nil {
 		return err
 	}
